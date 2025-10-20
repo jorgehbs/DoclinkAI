@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS requests (
     error_message TEXT,
     docklinkapp_callback_url TEXT,
     callback_sent BOOLEAN DEFAULT FALSE,
+    callback_error_message TEXT,
+    callback_attempts INTEGER DEFAULT 0,
+    last_callback_attempt TIMESTAMP,
     processing_started_at TIMESTAMP,
     processing_completed_at TIMESTAMP
 );

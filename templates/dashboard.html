@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HUB OpenAI - Dashboard</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🤖 HUB OpenAI - Dashboard</h1>
+            <p class="subtitle">Sistema de processamento de requisições com OpenAI API</p>
+        </header>
+
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-label">Total de Requisições</div>
+                <div class="stat-value" id="total-requests">0</div>
+            </div>
+            <div class="stat-card pending">
+                <div class="stat-label">Na Fila</div>
+                <div class="stat-value" id="pending-requests">0</div>
+            </div>
+            <div class="stat-card processing">
+                <div class="stat-label">Processando</div>
+                <div class="stat-value" id="processing-requests">0</div>
+            </div>
+            <div class="stat-card completed">
+                <div class="stat-label">Concluídas</div>
+                <div class="stat-value" id="completed-requests">0</div>
+            </div>
+            <div class="stat-card error">
+                <div class="stat-label">Com Erro</div>
+                <div class="stat-value" id="error-requests">0</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Tempo Médio (seg)</div>
+                <div class="stat-value" id="avg-time">0</div>
+            </div>
+        </div>
+
+        <div class="filters">
+            <button class="filter-btn active" data-status="">Todas</button>
+            <button class="filter-btn" data-status="pending">Fila</button>
+            <button class="filter-btn" data-status="processing">Processando</button>
+            <button class="filter-btn" data-status="completed">Concluídas</button>
+            <button class="filter-btn" data-status="error">Erros</button>
+        </div>
+
+        <div class="requests-section">
+            <h2>Requisições Recentes</h2>
+            <div id="requests-list" class="requests-list">
+                <div class="loading">Carregando...</div>
+            </div>
+        </div>
+
+        <div class="api-docs">
+            <h2>📝 Documentação da API</h2>
+            <div class="endpoint">
+                <h3>POST /api/receive</h3>
+                <p>Enviar nova requisição para análise</p>
+                <pre><code>{
+  "prompt": "Analise este texto",
+  "text_content": "Texto opcional para análise",
+  "file_content": "Conteúdo de arquivo opcional",
+  "callback_url": "https://seu-app.com/callback"
+}</code></pre>
+            </div>
+            <div class="endpoint">
+                <h3>GET /api/status/{request_id}</h3>
+                <p>Consultar status de uma requisição específica</p>
+            </div>
+            <div class="endpoint">
+                <h3>GET /api/requests</h3>
+                <p>Listar todas as requisições (suporta paginação e filtros)</p>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/dashboard.js"></script>
+</body>
+</html>
