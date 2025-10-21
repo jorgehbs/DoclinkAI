@@ -9,8 +9,15 @@
 <body>
     <div class="container">
         <header>
-            <h1>🤖 HUB OpenAI - Dashboard</h1>
-            <p class="subtitle">Sistema de processamento de requisições com OpenAI API</p>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <h1>🤖 HUB OpenAI - Dashboard</h1>
+                    <p class="subtitle">Sistema de processamento de requisições com OpenAI API</p>
+                </div>
+                <div id="ws-indicator" style="font-size: 0.9em; font-weight: 600; color: #6b7280; background: #f3f4f6; padding: 8px 16px; border-radius: 8px;">
+                    🟡 Conectando WebSocket...
+                </div>
+            </div>
         </header>
 
         <div class="stats-grid">
@@ -78,6 +85,7 @@
         </div>
     </div>
 
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
     <script src="/static/js/dashboard.js"></script>
 </body>
 </html>

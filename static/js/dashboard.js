@@ -1,5 +1,63 @@
 let currentFilter = '';
 let refreshInterval;
+let socket;
+
+// Conecta ao WebSocket
+function connectWebSocket() {
+    socket = io();
+    
+    socket.on('connect', () => {
+        console.log('✅ WebSocket conectado');
+        const indicator = document.getElementById('ws-indicator');
+        if (indicator) {
+            indicator.textContent = '🟢 Tempo Real Ativo';
+            indicator.style.color = '#10b981';
+        }
+    });
+    
+    socket.on('disconnect', () => {
+        console.log('❌ WebSocket desconectado');
+        const indicator = document.getElementById('ws-indicator');
+        if (indicator) {
+            indicator.textContent = '🔴 Desconectado';
+            indicator.style.color = '#ef4444';
+        }
+    });
+    
+    // Escuta atualizações de requisições em tempo real
+    socket.on('request_update', (data) => {
+        console.log('📡 Atualização recebida:', data);
+        
+        // Atualiza estatísticas
+        loadStats();
+        
+        // Atualiza lista de requisições
+        loadRequests();
+        
+        // Mostra notificação visual
+        showNotification(data);
+    });
+}
+
+// Mostra notificação de atualização
+function showNotification(data) {
+    const statusEmojis = {
+        'processing': '⏳',
+        'completed': '✅',
+        'error': '❌'
+    };
+    
+    const statusTexts = {
+        'processing': 'Processando',
+        'completed': 'Concluída',
+        'error': 'Erro'
+    };
+    
+    const emoji = statusEmojis[data.status] || '📝';
+    const text = statusTexts[data.status] || data.status;
+    
+    console.log(`${emoji} Requisição ${data.request_id}: ${text}`);
+}
 
 // Carrega estatísticas
 async function loadStats() {
@@ -128,12 +186,16 @@ document.querySelectorAll('.filter-btn').forEach(btn => {
 });
 
 // Inicialização
+connectWebSocket();
 refreshData();
 
-// Auto-refresh a cada 5 segundos
-refreshInterval = setInterval(refreshData, 5000);
+// Auto-refresh a cada 30 segundos (reduzido porque temos WebSocket em tempo real)
+refreshInterval = setInterval(refreshData, 30000);
 
-// Limpa intervalo quando a página é fechada
+// Limpa recursos quando a página é fechada
 window.addEventListener('beforeunload', () => {
     clearInterval(refreshInterval);
+    if (socket) {
+        socket.disconnect();
+    }
 });
