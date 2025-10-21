@@ -145,6 +145,36 @@ def process_file_from_url(file_url):
     else:
         raise ValueError(f"Tipo de arquivo não suportado: {file_extension}")
 
+def process_multiple_files_from_urls(file_urls):
+    """Processa múltiplos arquivos de URLs e combina os textos extraídos"""
+    if not file_urls or not isinstance(file_urls, list):
+        raise ValueError("file_urls deve ser uma lista de URLs")
+    
+    combined_text = ""
+    
+    for index, file_url in enumerate(file_urls, 1):
+        try:
+            print(f"Processando arquivo {index}/{len(file_urls)}: {file_url}")
+            extracted_text = process_file_from_url(file_url)
+            
+            # Adiciona identificação do arquivo
+            combined_text += f"\n{'='*60}\n"
+            combined_text += f"ARQUIVO {index} ({file_url.split('/')[-1]})\n"
+            combined_text += f"{'='*60}\n\n"
+            combined_text += extracted_text + "\n\n"
+            
+            print(f"✓ Arquivo {index} processado com sucesso ({len(extracted_text)} caracteres)")
+            
+        except Exception as e:
+            error_msg = f"Erro ao processar arquivo {index} ({file_url}): {str(e)}"
+            print(f"✗ {error_msg}")
+            combined_text += f"\n{'='*60}\n"
+            combined_text += f"ARQUIVO {index} - ERRO\n"
+            combined_text += f"{'='*60}\n"
+            combined_text += f"Não foi possível processar: {str(e)}\n\n"
+    
+    return combined_text.strip()
+
 def process_queue():
     """Thread que processa a fila de requisições pendentes"""
     while True:
@@ -190,8 +220,23 @@ def process_queue():
                             "content": f"Conteúdo do arquivo:\n{request_data['file_content']}"
                         })
                     
-                    # Processa arquivo de URL se fornecido
-                    if request_data.get('file_url'):
+                    # Processa múltiplos arquivos de URLs se fornecidos
+                    if request_data.get('file_urls'):
+                        try:
+                            file_urls = request_data['file_urls']
+                            print(f"Processando {len(file_urls)} arquivo(s)...")
+                            extracted_text = process_multiple_files_from_urls(file_urls)
+                            messages.append({
+                                "role": "user",
+                                "content": f"Conteúdo extraído dos arquivos:\n\n{extracted_text}"
+                            })
+                            print(f"Todos os arquivos processados com sucesso")
+                        except Exception as file_error:
+                            print(f"Erro ao processar arquivos de URLs: {file_error}")
+                            raise ValueError(f"Erro ao processar arquivos: {str(file_error)}")
+                    
+                    # Processa arquivo único de URL se fornecido (retrocompatibilidade)
+                    elif request_data.get('file_url'):
                         try:
                             print(f"Baixando e processando arquivo de: {request_data['file_url']}")
                             extracted_text = process_file_from_url(request_data['file_url'])
@@ -389,7 +434,23 @@ def receive_request():
                 'details': 'A URL de callback deve ser HTTPS e não pode apontar para endereços privados ou localhost'
             }), 400
         
-        # Valida file_url se fornecida
+        # Valida file_urls (múltiplos arquivos) se fornecido
+        file_urls = data.get('file_urls')
+        if file_urls:
+            if not isinstance(file_urls, list):
+                return jsonify({
+                    'error': 'file_urls deve ser uma lista de URLs'
+                }), 400
+            
+            for idx, url in enumerate(file_urls):
+                is_valid, message = validate_file_url(url)
+                if not is_valid:
+                    return jsonify({
+                        'error': f'URL de arquivo {idx + 1} inválida',
+                        'details': message
+                    }), 400
+        
+        # Valida file_url (arquivo único) se fornecida (retrocompatibilidade)
         file_url = data.get('file_url')
         if file_url:
             is_valid, message = validate_file_url(file_url)
@@ -405,14 +466,15 @@ def receive_request():
         
         cur.execute("""
             INSERT INTO requests 
-            (prompt, text_content, file_content, file_url, docklinkapp_callback_url)
-            VALUES (%s, %s, %s, %s, %s)
+            (prompt, text_content, file_content, file_url, file_urls, docklinkapp_callback_url)
+            VALUES (%s, %s, %s, %s, %s, %s)
             RETURNING id
         """, (
             data.get('prompt'),
             data.get('text_content'),
             data.get('file_content'),
             file_url,
+            json.dumps(file_urls) if file_urls else None,
             callback_url
         ))
         
