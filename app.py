@@ -350,12 +350,21 @@ def send_callback(request_id, callback_url, response_text):
             print(f"Callback bloqueado para request {request_id}: {error_msg}")
             return
         
+        # Busca metadata do banco
+        cur.execute("SELECT metadata FROM requests WHERE id = %s", (request_id,))
+        row = cur.fetchone()
+        metadata = row['metadata'] if row else None
+        
         payload = {
             "request_id": request_id,
             "response": response_text,
             "status": "completed",
             "timestamp": datetime.now().isoformat()
         }
+        
+        # Adiciona metadata se existir
+        if metadata:
+            payload["metadata"] = metadata
         
         http_response = http_requests.post(
             callback_url,
@@ -464,10 +473,13 @@ def receive_request():
         conn = get_db_connection()
         cur = conn.cursor()
         
+        # Extrai metadata se fornecido
+        metadata = data.get('metadata')
+        
         cur.execute("""
             INSERT INTO requests 
-            (prompt, text_content, file_content, file_url, file_urls, docklinkapp_callback_url)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            (prompt, text_content, file_content, file_url, file_urls, docklinkapp_callback_url, metadata)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             RETURNING id
         """, (
             data.get('prompt'),
@@ -475,7 +487,8 @@ def receive_request():
             data.get('file_content'),
             file_url,
             json.dumps(file_urls) if file_urls else None,
-            callback_url
+            callback_url,
+            json.dumps(metadata) if metadata else None
         ))
         
         request_id = cur.fetchone()['id']
