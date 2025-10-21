@@ -37,12 +37,26 @@ Acesse a URL do seu Repl para visualizar o dashboard em tempo real com:
 }
 ```
 
-#### Opção 2: Com arquivo de URL (PDF, Word, Imagem)
+#### Opção 2: Com arquivo único de URL (PDF, Word, Imagem)
 
 ```json
 {
   "prompt": "Analise o conteúdo deste documento e resuma os principais pontos",
   "file_url": "https://exemplo.com/documento.pdf",
+  "callback_url": "https://seu-docklinkapp.com/callback"
+}
+```
+
+#### Opção 3: Com múltiplos arquivos de URLs (Recomendado para exames médicos)
+
+```json
+{
+  "prompt": "Analise estes exames médicos e faça um resumo completo do quadro clínico",
+  "file_urls": [
+    "https://exemplo.com/hemograma.pdf",
+    "https://exemplo.com/raio-x.jpg",
+    "https://exemplo.com/ultrassom.pdf"
+  ],
   "callback_url": "https://seu-docklinkapp.com/callback"
 }
 ```
@@ -53,8 +67,10 @@ Acesse a URL do seu Repl para visualizar o dashboard em tempo real com:
 - 🖼️ Imagens (`.png`, `.jpg`, `.jpeg`, `.gif`, `.bmp`, `.tiff`) - com OCR
 
 **Limites de arquivo:**
-- Tamanho máximo: 50MB
+- Tamanho máximo: 50MB por arquivo
+- Múltiplos arquivos: sem limite de quantidade
 - URL deve ser HTTP/HTTPS pública (não localhost ou IPs privados)
+- Pode misturar diferentes formatos no mesmo array
 
 **Resposta:**
 ```json
@@ -122,7 +138,8 @@ Tabela `requests`:
 - `prompt` - Prompt enviado
 - `text_content` - Texto adicional (opcional)
 - `file_content` - Conteúdo de arquivo (opcional)
-- `file_url` - URL de arquivo para download e processamento (opcional)
+- `file_url` - URL de arquivo único para download e processamento (opcional)
+- `file_urls` - Array de URLs de arquivos para processamento em lote (opcional)
 - `status` - Status (pending, processing, completed, error)
 - `openai_response` - Resposta da OpenAI
 - `error_message` - Mensagem de erro (se houver)
@@ -158,10 +175,11 @@ Este script demonstra:
 1. **Docklinkapp** envia requisição via POST para `/api/receive`
 2. **HUB** salva no banco de dados com status "pending"
 3. **Thread de processamento** pega próxima requisição pendente
-4. **OpenAI API** processa o conteúdo
-5. **HUB** atualiza status para "completed" e salva resposta
-6. **HUB** envia callback automático para Docklinkapp (se URL fornecida)
-7. **Dashboard** mostra tudo em tempo real
+4. **Se houver file_urls**: Baixa todos os arquivos e extrai texto (PDF/Word/OCR)
+5. **OpenAI API** processa todo o conteúdo junto (contexto completo)
+6. **HUB** atualiza status para "completed" e salva resposta
+7. **HUB** envia callback automático para Docklinkapp (se URL fornecida)
+8. **Dashboard** mostra tudo em tempo real
 
 ## 🛠️ Tecnologias
 

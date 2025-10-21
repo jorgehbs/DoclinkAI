@@ -32,7 +32,8 @@ Sistema HUB para receber requisições do Docklinkapp, processar com OpenAI API 
 ## Banco de Dados
 PostgreSQL com tabela `requests`:
 - ID, timestamps, prompt, conteúdo
-- file_url para arquivos remotos
+- file_url para arquivo único
+- file_urls (JSONB) para múltiplos arquivos
 - Status (pending, processing, completed, error)
 - Resposta OpenAI, erros
 - URL de callback e status de envio
@@ -53,7 +54,7 @@ Recebe nova requisição para processamento
 }
 ```
 
-**Com arquivo de URL:**
+**Com arquivo único de URL:**
 ```json
 {
   "prompt": "Analise este documento",
@@ -62,10 +63,24 @@ Recebe nova requisição para processamento
 }
 ```
 
-**Tipos de arquivo suportados via file_url:**
+**Com múltiplos arquivos de URLs (Recomendado para exames):**
+```json
+{
+  "prompt": "Analise estes exames médicos e resuma o quadro clínico",
+  "file_urls": [
+    "https://exemplo.com/hemograma.pdf",
+    "https://exemplo.com/raio-x.jpg",
+    "https://exemplo.com/ultrassom.pdf"
+  ],
+  "callback_url": "https://seu-app.com/callback"
+}
+```
+
+**Tipos de arquivo suportados:**
 - PDFs (.pdf)
 - Word (.docx, .doc)
 - Imagens (.png, .jpg, .jpeg, .gif, .bmp, .tiff) com OCR
+- Pode misturar formatos diferentes no mesmo array
 
 ### GET /api/status/{request_id}
 Consulta status de requisição específica
@@ -84,7 +99,14 @@ Estatísticas do sistema
 - **Frontend**: HTML/CSS/JavaScript vanilla
 
 ## Últimas Mudanças
-- **21/10/2025**: Adicionado suporte para processamento de arquivos via URL (file_url)
+- **21/10/2025 (v2)**: Adicionado suporte para múltiplos arquivos (file_urls)
+  - Processa arrays de URLs em uma única requisição
+  - Combina textos extraídos com identificação de origem
+  - Ideal para análise de exames médicos completos
+  - OpenAI recebe contexto completo de todos os arquivos
+  - Mantém retrocompatibilidade com file_url (singular)
+
+- **21/10/2025 (v1)**: Suporte inicial para arquivo único (file_url)
   - Download seguro com validação SSRF
   - Extração de texto de PDFs, Word e Imagens (OCR)
   - Limite de 50MB por arquivo
