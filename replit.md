@@ -34,6 +34,7 @@ PostgreSQL com tabela `requests`:
 - ID, timestamps, prompt, conteúdo
 - file_url para arquivo único
 - file_urls (JSONB) para múltiplos arquivos
+- metadata (JSONB) para contexto (conversationId, sequenceId, etc.)
 - Status (pending, processing, completed, error)
 - Resposta OpenAI, erros
 - URL de callback e status de envio
@@ -72,7 +73,27 @@ Recebe nova requisição para processamento
     "https://exemplo.com/raio-x.jpg",
     "https://exemplo.com/ultrassom.pdf"
   ],
-  "callback_url": "https://seu-app.com/callback"
+  "callback_url": "https://seu-app.com/callback",
+  "metadata": {
+    "conversationId": 105,
+    "sequenceId": "seq_abc123",
+    "messageIds": [1, 2, 3]
+  }
+}
+```
+
+**Formato do Callback enviado pelo HUB:**
+```json
+{
+  "request_id": 123,
+  "response": "Resumo médico detalhado...",
+  "status": "completed",
+  "timestamp": "2025-10-21T15:43:32.123456",
+  "metadata": {
+    "conversationId": 105,
+    "sequenceId": "seq_abc123",
+    "messageIds": [1, 2, 3]
+  }
 }
 ```
 
@@ -99,6 +120,12 @@ Estatísticas do sistema
 - **Frontend**: HTML/CSS/JavaScript vanilla
 
 ## Últimas Mudanças
+- **21/10/2025 (v3)**: Adicionado suporte para metadata
+  - Aceita campo `metadata` (JSONB) nas requisições
+  - Retorna metadata intacto no callback
+  - Permite rastreamento de conversationId, sequenceId, messageIds
+  - Integração perfeita com Docklinkapp
+
 - **21/10/2025 (v2)**: Adicionado suporte para múltiplos arquivos (file_urls)
   - Processa arrays de URLs em uma única requisição
   - Combina textos extraídos com identificação de origem
