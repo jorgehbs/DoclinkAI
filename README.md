@@ -57,9 +57,16 @@ Acesse a URL do seu Repl para visualizar o dashboard em tempo real com:
     "https://exemplo.com/raio-x.jpg",
     "https://exemplo.com/ultrassom.pdf"
   ],
-  "callback_url": "https://seu-docklinkapp.com/callback"
+  "callback_url": "https://seu-docklinkapp.com/callback",
+  "metadata": {
+    "conversationId": 105,
+    "sequenceId": "seq_abc123",
+    "messageIds": [1, 2, 3]
+  }
 }
 ```
+
+> **Nota**: O campo `metadata` é opcional e será retornado intacto no callback. Use-o para rastrear conversas, sequências ou qualquer contexto adicional.
 
 **Tipos de arquivo suportados:**
 - 📄 PDFs (`.pdf`)
@@ -80,6 +87,26 @@ Acesse a URL do seu Repl para visualizar o dashboard em tempo real com:
   "message": "Requisição recebida e adicionada à fila"
 }
 ```
+
+### 📤 Callback (Resposta Automática)
+
+Quando o processamento é concluído, o HUB envia automaticamente a resposta para o `callback_url`:
+
+```json
+{
+  "request_id": 123,
+  "response": "Aqui está um resumo detalhado dos exames...",
+  "status": "completed",
+  "timestamp": "2025-10-21T15:43:32.123456",
+  "metadata": {
+    "conversationId": 105,
+    "sequenceId": "seq_abc123",
+    "messageIds": [1, 2, 3]
+  }
+}
+```
+
+> **Importante**: O `metadata` enviado na requisição será retornado intacto no callback.
 
 ### Consultar Status
 
@@ -140,6 +167,7 @@ Tabela `requests`:
 - `file_content` - Conteúdo de arquivo (opcional)
 - `file_url` - URL de arquivo único para download e processamento (opcional)
 - `file_urls` - Array de URLs de arquivos para processamento em lote (opcional)
+- `metadata` - Objeto JSON com dados de contexto (conversationId, sequenceId, etc.) - será retornado no callback (opcional)
 - `status` - Status (pending, processing, completed, error)
 - `openai_response` - Resposta da OpenAI
 - `error_message` - Mensagem de erro (se houver)
