@@ -32,6 +32,30 @@ def test_send_request():
         print(f"\n❌ Erro ao criar requisição: {response.text}")
         return None
 
+def test_file_url_request():
+    """Envia uma requisição de teste com arquivo de URL (PDF, Word ou Imagem)"""
+    
+    payload = {
+        "prompt": "Analise o conteúdo deste documento e resuma os principais pontos",
+        "file_url": "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
+        "callback_url": "https://seu-docklinkapp.com/callback"
+    }
+    
+    print("📄 Enviando requisição com arquivo de URL para o HUB...")
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
+    
+    response = requests.post(f"{BASE_URL}/api/receive", json=payload)
+    
+    if response.status_code == 201:
+        result = response.json()
+        print(f"\n✅ Requisição criada com sucesso!")
+        print(f"ID da requisição: {result['request_id']}")
+        print("🔄 O HUB irá baixar e processar o arquivo automaticamente...")
+        return result['request_id']
+    else:
+        print(f"\n❌ Erro ao criar requisição: {response.text}")
+        return None
+
 def check_status(request_id):
     """Verifica o status de uma requisição"""
     
@@ -75,19 +99,39 @@ def get_stats():
 if __name__ == "__main__":
     print("🤖 Teste da API do HUB OpenAI\n")
     print("=" * 50)
+    print("\nEscolha o tipo de teste:")
+    print("1. Requisição com texto simples")
+    print("2. Requisição com arquivo de URL (PDF, Word, Imagem)")
+    print("3. Ambos os testes")
     
-    # Envia uma requisição
-    request_id = test_send_request()
+    choice = input("\nDigite sua escolha (1-3) [padrão: 3]: ").strip() or "3"
     
-    if request_id:
+    request_ids = []
+    
+    if choice in ["1", "3"]:
+        print("\n" + "=" * 50)
+        request_id = test_send_request()
+        if request_id:
+            request_ids.append(request_id)
+    
+    if choice in ["2", "3"]:
+        print("\n" + "=" * 50)
+        request_id = test_file_url_request()
+        if request_id:
+            request_ids.append(request_id)
+    
+    if request_ids:
         # Aguarda alguns segundos para processamento
         print("\n⏳ Aguardando processamento...")
-        time.sleep(5)
+        time.sleep(10)
         
-        # Verifica o status
-        check_status(request_id)
+        # Verifica o status de todas as requisições
+        for req_id in request_ids:
+            print("\n" + "=" * 50)
+            check_status(req_id)
         
         # Obtém estatísticas
+        print("\n" + "=" * 50)
         get_stats()
     
     print("\n" + "=" * 50)

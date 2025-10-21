@@ -26,6 +26,8 @@ Acesse a URL do seu Repl para visualizar o dashboard em tempo real com:
 
 **Endpoint:** `POST /api/receive`
 
+#### Opção 1: Com texto direto
+
 ```json
 {
   "prompt": "Analise este texto e resuma os pontos principais",
@@ -34,6 +36,25 @@ Acesse a URL do seu Repl para visualizar o dashboard em tempo real com:
   "callback_url": "https://seu-docklinkapp.com/callback"
 }
 ```
+
+#### Opção 2: Com arquivo de URL (PDF, Word, Imagem)
+
+```json
+{
+  "prompt": "Analise o conteúdo deste documento e resuma os principais pontos",
+  "file_url": "https://exemplo.com/documento.pdf",
+  "callback_url": "https://seu-docklinkapp.com/callback"
+}
+```
+
+**Tipos de arquivo suportados:**
+- 📄 PDFs (`.pdf`)
+- 📝 Word (`.docx`, `.doc`)
+- 🖼️ Imagens (`.png`, `.jpg`, `.jpeg`, `.gif`, `.bmp`, `.tiff`) - com OCR
+
+**Limites de arquivo:**
+- Tamanho máximo: 50MB
+- URL deve ser HTTP/HTTPS pública (não localhost ou IPs privados)
 
 **Resposta:**
 ```json
@@ -101,11 +122,15 @@ Tabela `requests`:
 - `prompt` - Prompt enviado
 - `text_content` - Texto adicional (opcional)
 - `file_content` - Conteúdo de arquivo (opcional)
+- `file_url` - URL de arquivo para download e processamento (opcional)
 - `status` - Status (pending, processing, completed, error)
 - `openai_response` - Resposta da OpenAI
 - `error_message` - Mensagem de erro (se houver)
 - `docklinkapp_callback_url` - URL para callback
 - `callback_sent` - Flag indicando se callback foi enviado
+- `callback_attempts` - Número de tentativas de callback
+- `callback_error_message` - Erro no callback (se houver)
+- `last_callback_attempt` - Última tentativa de callback
 - `processing_started_at` - Início do processamento
 - `processing_completed_at` - Fim do processamento
 
@@ -118,9 +143,15 @@ python test_api.py
 ```
 
 Este script demonstra:
-1. Como enviar uma requisição
-2. Como consultar o status
-3. Como obter estatísticas
+1. Como enviar uma requisição com texto
+2. Como enviar uma requisição com arquivo de URL
+3. Como consultar o status
+4. Como obter estatísticas
+
+**Tipos de teste disponíveis:**
+- Texto simples
+- Arquivo de URL (PDF, Word, Imagem)
+- Ambos
 
 ## 💡 Fluxo de Funcionamento
 
@@ -138,7 +169,15 @@ Este script demonstra:
 - **Banco de Dados**: PostgreSQL
 - **IA**: OpenAI API (GPT-4o)
 - **Frontend**: HTML, CSS, JavaScript
-- **Bibliotecas**: psycopg2, python-dotenv, requests, flask-cors
+- **Bibliotecas Python**:
+  - `psycopg2-binary` - Conexão PostgreSQL
+  - `openai` - Cliente OpenAI API
+  - `flask-cors` - CORS para API REST
+  - `pypdf` - Extração de texto de PDFs
+  - `python-docx` - Extração de texto de arquivos Word
+  - `Pillow` - Processamento de imagens
+  - `pytesseract` - OCR para extração de texto de imagens
+  - `requests` - Download de arquivos via HTTP
 
 ## 📝 Status da Fila
 
