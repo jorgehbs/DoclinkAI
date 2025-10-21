@@ -112,6 +112,107 @@ Lista todas as requisições (suporta filtros e paginação)
 ### GET /api/stats
 Estatísticas do sistema
 
+## WebSocket API (Tempo Real) 🔥
+
+### Conexão
+```javascript
+// Conectar ao WebSocket
+const socket = io('https://docklinkai.replit.app');
+
+socket.on('connect', () => {
+  console.log('Conectado ao HUB via WebSocket');
+});
+```
+
+### Eventos Emitidos pelo HUB
+
+#### `request_update`
+Emitido sempre que uma requisição muda de status (processing, completed, error)
+
+**Quando processamento inicia:**
+```json
+{
+  "request_id": 123,
+  "status": "processing",
+  "timestamp": "2025-10-21T20:15:32.123456"
+}
+```
+
+**Quando processamento completa:**
+```json
+{
+  "request_id": 123,
+  "status": "completed",
+  "response": "Análise completa do OpenAI...",
+  "timestamp": "2025-10-21T20:16:45.789012",
+  "metadata": {
+    "conversationId": 105,
+    "sequenceId": "seq_abc123",
+    "messageIds": [1, 2, 3]
+  }
+}
+```
+
+**Quando ocorre erro:**
+```json
+{
+  "request_id": 123,
+  "status": "error",
+  "error_message": "Descrição do erro",
+  "timestamp": "2025-10-21T20:16:45.789012"
+}
+```
+
+### Integração com DocLink
+
+**1. Instalar Socket.IO Client:**
+```bash
+npm install socket.io-client
+```
+
+**2. Conectar e escutar eventos:**
+```javascript
+import io from 'socket.io-client';
+
+const socket = io('https://docklinkai.replit.app');
+
+// Escuta atualizações em tempo real
+socket.on('request_update', (data) => {
+  console.log('Atualização recebida:', data);
+  
+  if (data.status === 'completed') {
+    // Atualiza UI com a resposta
+    updateConversation(data.request_id, data.response, data.metadata);
+  } else if (data.status === 'processing') {
+    // Mostra indicador de processamento
+    showProcessingIndicator(data.request_id);
+  } else if (data.status === 'error') {
+    // Exibe erro
+    showError(data.request_id, data.error_message);
+  }
+});
+```
+
+**3. Enviar requisição + Escutar WebSocket:**
+```javascript
+// Envia requisição
+const response = await fetch('https://docklinkai.replit.app/api/receive', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    prompt: "Analise estes exames",
+    file_urls: [...],
+    callback_url: "https://doclinkapp.replit.app/callback",
+    metadata: { conversationId: 105, sequenceId: "abc123" }
+  })
+});
+
+const { request_id } = await response.json();
+
+// WebSocket já está escutando e receberá atualizações automaticamente
+// Não precisa fazer polling!
+```
+
 ## Tecnologias
 - **Backend**: Flask + Python 3.11
 - **Banco de Dados**: PostgreSQL
@@ -120,6 +221,14 @@ Estatísticas do sistema
 - **Frontend**: HTML/CSS/JavaScript vanilla
 
 ## Últimas Mudanças
+- **21/10/2025 (v4)**: Implementado WebSocket para comunicação em tempo real 🔥
+  - Eliminado problema de polling com erros de rede intermitentes
+  - Eventos `request_update` emitidos em tempo real (processing, completed, error)
+  - Dashboard atualiza automaticamente via WebSocket
+  - DocLink pode se conectar e receber atualizações instantâneas
+  - Biblioteca: Flask-SocketIO com Socket.IO client no frontend
+  - Polling reduzido de 5s para 30s (WebSocket é primário)
+
 - **21/10/2025 (v3)**: Adicionado suporte para metadata
   - Aceita campo `metadata` (JSONB) nas requisições
   - Retorna metadata intacto no callback
