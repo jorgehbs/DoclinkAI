@@ -8,6 +8,13 @@ from psycopg2.extras import RealDictCursor
 from openai import OpenAI
 import threading
 import time
+import requests as http_requests
+from urllib.parse import urlparse
+from io import BytesIO
+from pypdf import PdfReader
+from docx import Document
+from PIL import Image
+import pytesseract
 
 app = Flask(__name__)
 CORS(app)
@@ -18,9 +25,125 @@ openai_client = OpenAI(api_key=os.getenv('OPENAI_API_KEY'))
 # Configuração do banco de dados
 DATABASE_URL = os.getenv('DATABASE_URL')
 
+# Configurações de processamento de arquivos
+MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB
+ALLOWED_EXTENSIONS = {'.pdf', '.docx', '.doc', '.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tiff'}
+
 def get_db_connection():
     """Cria conexão com o banco de dados"""
     return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+
+def validate_file_url(url):
+    """Valida URL de arquivo para download seguro"""
+    if not url:
+        return False, "URL não fornecida"
+    
+    try:
+        parsed = urlparse(url)
+        
+        if parsed.scheme not in ['https', 'http']:
+            return False, "Apenas URLs HTTP/HTTPS são permitidas"
+        
+        hostname = parsed.hostname
+        if not hostname:
+            return False, "URL inválida"
+        
+        blocked_hosts = ['localhost', '127.0.0.1', '0.0.0.0', '::1']
+        if hostname.lower() in blocked_hosts:
+            return False, "URLs localhost não são permitidas"
+        
+        if hostname.startswith('10.') or hostname.startswith('192.168.') or hostname.startswith('172.'):
+            return False, "IPs privados não são permitidos"
+        
+        return True, "OK"
+    except Exception as e:
+        return False, f"Erro ao validar URL: {str(e)}"
+
+def download_file_from_url(url):
+    """Baixa arquivo de URL com validação de segurança"""
+    is_valid, message = validate_file_url(url)
+    if not is_valid:
+        raise ValueError(f"URL inválida: {message}")
+    
+    try:
+        response = http_requests.get(url, timeout=30, stream=True)
+        response.raise_for_status()
+        
+        content_length = response.headers.get('content-length')
+        if content_length and int(content_length) > MAX_FILE_SIZE:
+            raise ValueError(f"Arquivo muito grande. Máximo permitido: {MAX_FILE_SIZE / (1024*1024)}MB")
+        
+        file_data = BytesIO()
+        downloaded = 0
+        
+        for chunk in response.iter_content(chunk_size=8192):
+            downloaded += len(chunk)
+            if downloaded > MAX_FILE_SIZE:
+                raise ValueError(f"Arquivo muito grande. Máximo permitido: {MAX_FILE_SIZE / (1024*1024)}MB")
+            file_data.write(chunk)
+        
+        file_data.seek(0)
+        
+        file_extension = os.path.splitext(urlparse(url).path)[1].lower()
+        if file_extension not in ALLOWED_EXTENSIONS:
+            content_type = response.headers.get('content-type', '').lower()
+            if 'pdf' in content_type:
+                file_extension = '.pdf'
+            elif 'word' in content_type or 'document' in content_type:
+                file_extension = '.docx'
+            elif 'image' in content_type:
+                file_extension = '.png'
+            else:
+                raise ValueError(f"Tipo de arquivo não suportado. Permitidos: {', '.join(ALLOWED_EXTENSIONS)}")
+        
+        return file_data, file_extension
+        
+    except http_requests.exceptions.RequestException as e:
+        raise ValueError(f"Erro ao baixar arquivo: {str(e)}")
+
+def extract_text_from_pdf(file_data):
+    """Extrai texto de arquivo PDF"""
+    try:
+        pdf = PdfReader(file_data)
+        text = ""
+        for page in pdf.pages:
+            text += page.extract_text() + "\n"
+        return text.strip()
+    except Exception as e:
+        raise ValueError(f"Erro ao extrair texto do PDF: {str(e)}")
+
+def extract_text_from_docx(file_data):
+    """Extrai texto de arquivo Word"""
+    try:
+        doc = Document(file_data)
+        text = ""
+        for paragraph in doc.paragraphs:
+            text += paragraph.text + "\n"
+        return text.strip()
+    except Exception as e:
+        raise ValueError(f"Erro ao extrair texto do Word: {str(e)}")
+
+def extract_text_from_image(file_data):
+    """Extrai texto de imagem usando OCR"""
+    try:
+        image = Image.open(file_data)
+        text = pytesseract.image_to_string(image, lang='por+eng')
+        return text.strip()
+    except Exception as e:
+        raise ValueError(f"Erro ao extrair texto da imagem (OCR): {str(e)}")
+
+def process_file_from_url(file_url):
+    """Processa arquivo de URL e extrai texto"""
+    file_data, file_extension = download_file_from_url(file_url)
+    
+    if file_extension == '.pdf':
+        return extract_text_from_pdf(file_data)
+    elif file_extension in ['.docx', '.doc']:
+        return extract_text_from_docx(file_data)
+    elif file_extension in ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tiff']:
+        return extract_text_from_image(file_data)
+    else:
+        raise ValueError(f"Tipo de arquivo não suportado: {file_extension}")
 
 def process_queue():
     """Thread que processa a fila de requisições pendentes"""
