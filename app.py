@@ -183,12 +183,26 @@ def process_queue():
                             "content": f"Texto adicional para análise:\n{request_data['text_content']}"
                         })
                     
-                    # Adiciona conteúdo de arquivo se houver
+                    # Adiciona conteúdo de arquivo se houver (texto direto)
                     if request_data['file_content']:
                         messages.append({
                             "role": "user",
                             "content": f"Conteúdo do arquivo:\n{request_data['file_content']}"
                         })
+                    
+                    # Processa arquivo de URL se fornecido
+                    if request_data.get('file_url'):
+                        try:
+                            print(f"Baixando e processando arquivo de: {request_data['file_url']}")
+                            extracted_text = process_file_from_url(request_data['file_url'])
+                            messages.append({
+                                "role": "user",
+                                "content": f"Conteúdo extraído do arquivo:\n{extracted_text}"
+                            })
+                            print(f"Arquivo processado com sucesso ({len(extracted_text)} caracteres)")
+                        except Exception as file_error:
+                            print(f"Erro ao processar arquivo de URL: {file_error}")
+                            raise ValueError(f"Erro ao processar arquivo: {str(file_error)}")
                     
                     # Chama OpenAI API
                     # the newest OpenAI model is "gpt-5" which was released August 7, 2025.
@@ -375,19 +389,30 @@ def receive_request():
                 'details': 'A URL de callback deve ser HTTPS e não pode apontar para endereços privados ou localhost'
             }), 400
         
+        # Valida file_url se fornecida
+        file_url = data.get('file_url')
+        if file_url:
+            is_valid, message = validate_file_url(file_url)
+            if not is_valid:
+                return jsonify({
+                    'error': 'URL de arquivo inválida',
+                    'details': message
+                }), 400
+        
         # Salva no banco de dados
         conn = get_db_connection()
         cur = conn.cursor()
         
         cur.execute("""
             INSERT INTO requests 
-            (prompt, text_content, file_content, docklinkapp_callback_url)
-            VALUES (%s, %s, %s, %s)
+            (prompt, text_content, file_content, file_url, docklinkapp_callback_url)
+            VALUES (%s, %s, %s, %s, %s)
             RETURNING id
         """, (
             data.get('prompt'),
             data.get('text_content'),
             data.get('file_content'),
+            file_url,
             callback_url
         ))
         

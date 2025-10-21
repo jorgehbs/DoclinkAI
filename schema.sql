@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS requests (
     prompt TEXT NOT NULL,
     text_content TEXT,
     file_content TEXT,
+    file_url TEXT,
     status VARCHAR(50) DEFAULT 'pending',
     openai_response TEXT,
     error_message TEXT,
