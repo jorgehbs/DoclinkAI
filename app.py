@@ -3,6 +3,7 @@ import json
 from datetime import datetime
 from flask import Flask, request, jsonify, render_template
 from flask_cors import CORS
+from flask_socketio import SocketIO, emit
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from openai import OpenAI
@@ -18,6 +19,7 @@ import pytesseract
 
 app = Flask(__name__)
 CORS(app)
+socketio = SocketIO(app, cors_allowed_origins="*")
 
 # Configuração OpenAI
 openai_client = OpenAI(api_key=os.getenv('OPENAI_API_KEY'))
@@ -202,6 +204,13 @@ def process_queue():
             conn.commit()
             
             if request_data:
+                # Emite evento WebSocket: requisição iniciando processamento
+                socketio.emit('request_update', {
+                    'request_id': request_data['id'],
+                    'status': 'processing',
+                    'timestamp': datetime.now().isoformat()
+                })
+                
                 try:
                     # Processa com OpenAI
                     messages = [{"role": "user", "content": request_data['prompt']}]
@@ -270,6 +279,15 @@ def process_queue():
                     """, (openai_response, datetime.now(), datetime.now(), request_data['id']))
                     conn.commit()
                     
+                    # Emite evento WebSocket: requisição completada
+                    socketio.emit('request_update', {
+                        'request_id': request_data['id'],
+                        'status': 'completed',
+                        'response': openai_response,
+                        'timestamp': datetime.now().isoformat(),
+                        'metadata': request_data.get('metadata')
+                    })
+                    
                     # Envia callback se houver URL
                     if request_data['docklinkapp_callback_url']:
                         send_callback(request_data['id'], request_data['docklinkapp_callback_url'], openai_response)
@@ -285,6 +303,14 @@ def process_queue():
                         WHERE id = %s
                     """, (str(e), datetime.now(), datetime.now(), request_data['id']))
                     conn.commit()
+                    
+                    # Emite evento WebSocket: requisição com erro
+                    socketio.emit('request_update', {
+                        'request_id': request_data['id'],
+                        'status': 'error',
+                        'error_message': str(e),
+                        'timestamp': datetime.now().isoformat()
+                    })
             
             cur.close()
             conn.close()
@@ -617,5 +643,21 @@ def get_stats():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+@socketio.on('connect')
+def handle_connect():
+    """Handler de conexão WebSocket"""
+    print(f'Cliente conectado via WebSocket')
+
+@socketio.on('disconnect')
+def handle_disconnect():
+    """Handler de desconexão WebSocket"""
+    print(f'Cliente desconectado do WebSocket')
+
+@socketio.on('subscribe_request')
+def handle_subscribe(data):
+    """Permite cliente se inscrever para receber atualizações de uma requisição específica"""
+    request_id = data.get('request_id')
+    print(f'Cliente inscrito para atualizações da requisição {request_id}')
+
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=False)
+    socketio.run(app, host='0.0.0.0', port=5000, debug=False, allow_unsafe_werkzeug=True)
