@@ -603,6 +603,16 @@ def receive_request():
                     'details': message
                 }), 400
         
+        # Valida audio_url se fornecido
+        audio_url = data.get('audio_url')
+        if audio_url:
+            is_valid, message = validate_audio_url(audio_url)
+            if not is_valid:
+                return jsonify({
+                    'error': 'URL de áudio inválida',
+                    'details': message
+                }), 400
+        
         # Salva no banco de dados
         conn = get_db_connection()
         cur = conn.cursor()
@@ -612,8 +622,8 @@ def receive_request():
         
         cur.execute("""
             INSERT INTO requests 
-            (prompt, text_content, file_content, file_url, file_urls, docklinkapp_callback_url, metadata)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            (prompt, text_content, file_content, file_url, file_urls, audio_url, docklinkapp_callback_url, metadata)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id
         """, (
             data.get('prompt'),
@@ -621,6 +631,7 @@ def receive_request():
             data.get('file_content'),
             file_url,
             json.dumps(file_urls) if file_urls else None,
+            audio_url,
             callback_url,
             json.dumps(metadata) if metadata else None
         ))
