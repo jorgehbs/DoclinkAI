@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS requests (
     file_content TEXT,
     file_url TEXT,
     file_urls JSONB,
+    audio_url TEXT,
     metadata JSONB,
     status VARCHAR(50) DEFAULT 'pending',
     openai_response TEXT,
