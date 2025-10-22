@@ -4,15 +4,17 @@
 Sistema HUB para receber requisições do Docklinkapp, processar com OpenAI API e enviar respostas de volta via endpoints.
 
 ## Funcionalidades
-- **Endpoint de Recepção**: `/api/receive` - Recebe prompt + textos/arquivos/URLs
+- **Endpoint de Recepção**: `/api/receive` - Recebe prompt + textos/arquivos/URLs/áudios
 - **Processamento de Arquivos**: Suporte para PDF, Word e Imagens via URL
+- **Transcrição de Áudio**: Whisper API para converter áudio em texto 🎤
 - **Extração de Texto**: PDFs (pypdf), Word (python-docx), Imagens com OCR (pytesseract)
 - **Processamento Assíncrono**: Fila de processamento com thread dedicada
-- **Integração OpenAI**: Análise de conteúdo usando GPT-4o
+- **Integração OpenAI**: Análise de conteúdo usando GPT-4o + Whisper
+- **WebSocket Tempo Real**: Atualizações instantâneas de status via WebSocket
 - **Callback Automático**: Envia respostas de volta para o Docklinkapp
 - **Dashboard Web**: Interface visual para monitorar fila e histórico
 - **Estatísticas**: Métricas em tempo real de processamento
-- **Segurança**: Validação de URLs, proteção SSRF, limite de 50MB
+- **Segurança**: Validação de URLs, proteção SSRF, limites de tamanho
 
 ## Estrutura do Projeto
 ```
@@ -34,6 +36,7 @@ PostgreSQL com tabela `requests`:
 - ID, timestamps, prompt, conteúdo
 - file_url para arquivo único
 - file_urls (JSONB) para múltiplos arquivos
+- audio_url para arquivo de áudio (transcrição com Whisper) 🎤
 - metadata (JSONB) para contexto (conversationId, sequenceId, etc.)
 - Status (pending, processing, completed, error)
 - Resposta OpenAI, erros
@@ -82,6 +85,19 @@ Recebe nova requisição para processamento
 }
 ```
 
+**Com áudio (Transcrição + Análise):** 🎤
+```json
+{
+  "prompt": "Resuma esta consulta médica",
+  "audio_url": "https://exemplo.com/consulta-paciente.mp3",
+  "callback_url": "https://seu-app.com/callback",
+  "metadata": {
+    "conversationId": 105,
+    "sequenceId": "seq_abc123"
+  }
+}
+```
+
 **Formato do Callback enviado pelo HUB:**
 ```json
 {
@@ -98,10 +114,11 @@ Recebe nova requisição para processamento
 ```
 
 **Tipos de arquivo suportados:**
-- PDFs (.pdf)
-- Word (.docx, .doc)
-- Imagens (.png, .jpg, .jpeg, .gif, .bmp, .tiff) com OCR
-- Pode misturar formatos diferentes no mesmo array
+- **Documentos**: PDFs (.pdf), Word (.docx, .doc)
+- **Imagens**: PNG, JPG, JPEG, GIF, BMP, TIFF (com OCR via Tesseract)
+- **Áudios**: MP3, MP4, WAV, M4A, MPEG, MPGA, WebM (transcrição via Whisper API) 🎤
+- Pode misturar formatos diferentes no mesmo array de file_urls
+- Limite: 50MB para arquivos, 25MB para áudios
 
 ### GET /api/status/{request_id}
 Consulta status de requisição específica
@@ -221,6 +238,14 @@ const { request_id } = await response.json();
 - **Frontend**: HTML/CSS/JavaScript vanilla
 
 ## Últimas Mudanças
+- **22/10/2025 (v5)**: Implementado suporte para transcrição de áudio 🎤
+  - Aceita campo `audio_url` nas requisições
+  - Transcrição automática com Whisper API (OpenAI)
+  - Suporte para MP3, MP4, WAV, M4A, MPEG, MPGA, WebM
+  - Limite de 25MB por arquivo de áudio
+  - Transcrição + análise GPT-4o em um único fluxo
+  - Custo: ~$0.006/minuto de áudio (~R$ 0.03/min)
+
 - **21/10/2025 (v4)**: Implementado WebSocket para comunicação em tempo real 🔥
   - Eliminado problema de polling com erros de rede intermitentes
   - Eventos `request_update` emitidos em tempo real (processing, completed, error)
