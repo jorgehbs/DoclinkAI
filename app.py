@@ -352,6 +352,20 @@ def process_queue():
                             print(f"Erro ao processar arquivo de URL: {file_error}")
                             raise ValueError(f"Erro ao processar arquivo: {str(file_error)}")
                     
+                    # Processa áudio de URL se fornecido (transcrição com Whisper)
+                    if request_data.get('audio_url'):
+                        try:
+                            print(f"Processando áudio de: {request_data['audio_url']}")
+                            transcribed_text = transcribe_audio_from_url(request_data['audio_url'])
+                            messages.append({
+                                "role": "user",
+                                "content": f"Transcrição do áudio:\n{transcribed_text}"
+                            })
+                            print(f"Áudio transcrito com sucesso ({len(transcribed_text)} caracteres)")
+                        except Exception as audio_error:
+                            print(f"Erro ao processar áudio: {audio_error}")
+                            raise ValueError(f"Erro ao transcrever áudio: {str(audio_error)}")
+                    
                     # Chama OpenAI API
                     # the newest OpenAI model is "gpt-5" which was released August 7, 2025.
                     # do not change this unless explicitly requested by the user
