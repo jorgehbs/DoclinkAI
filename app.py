@@ -29,7 +29,9 @@ DATABASE_URL = os.getenv('DATABASE_URL')
 
 # Configurações de processamento de arquivos
 MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB
+MAX_AUDIO_SIZE = 25 * 1024 * 1024  # 25MB (limite da Whisper API)
 ALLOWED_EXTENSIONS = {'.pdf', '.docx', '.doc', '.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tiff'}
+ALLOWED_AUDIO_EXTENSIONS = {'.mp3', '.mp4', '.mpeg', '.mpga', '.m4a', '.wav', '.webm'}
 
 def get_db_connection():
     """Cria conexão com o banco de dados"""
@@ -176,6 +178,98 @@ def process_multiple_files_from_urls(file_urls):
             combined_text += f"Não foi possível processar: {str(e)}\n\n"
     
     return combined_text.strip()
+
+def validate_audio_url(url):
+    """Valida URL de áudio para download seguro"""
+    if not url:
+        return False, "URL não fornecida"
+    
+    try:
+        parsed = urlparse(url)
+        
+        if parsed.scheme not in ['https', 'http']:
+            return False, "Apenas URLs HTTP/HTTPS são permitidas"
+        
+        hostname = parsed.hostname
+        if not hostname:
+            return False, "URL inválida"
+        
+        blocked_hosts = ['localhost', '127.0.0.1', '0.0.0.0', '::1']
+        if hostname.lower() in blocked_hosts:
+            return False, "URLs localhost não são permitidas"
+        
+        if hostname.startswith('10.') or hostname.startswith('192.168.') or hostname.startswith('172.'):
+            return False, "IPs privados não são permitidos"
+        
+        # Verifica extensão do arquivo
+        path = parsed.path.lower()
+        file_extension = None
+        for ext in ALLOWED_AUDIO_EXTENSIONS:
+            if path.endswith(ext):
+                file_extension = ext
+                break
+        
+        if not file_extension:
+            return False, f"Formato de áudio não suportado. Formatos aceitos: {', '.join(ALLOWED_AUDIO_EXTENSIONS)}"
+        
+        return True, "OK"
+    except Exception as e:
+        return False, f"Erro ao validar URL: {str(e)}"
+
+def transcribe_audio_from_url(url):
+    """Baixa áudio de URL e transcreve usando Whisper API"""
+    is_valid, message = validate_audio_url(url)
+    if not is_valid:
+        raise ValueError(f"URL de áudio inválida: {message}")
+    
+    try:
+        print(f"Baixando áudio de: {url}")
+        response = http_requests.get(url, timeout=30, stream=True)
+        response.raise_for_status()
+        
+        # Verifica tamanho do arquivo
+        content_length = response.headers.get('content-length')
+        if content_length and int(content_length) > MAX_AUDIO_SIZE:
+            raise ValueError(f"Arquivo de áudio muito grande. Máximo: {MAX_AUDIO_SIZE / (1024*1024)}MB")
+        
+        # Baixa o áudio
+        audio_data = BytesIO()
+        downloaded = 0
+        
+        for chunk in response.iter_content(chunk_size=8192):
+            downloaded += len(chunk)
+            if downloaded > MAX_AUDIO_SIZE:
+                raise ValueError(f"Arquivo de áudio muito grande. Máximo: {MAX_AUDIO_SIZE / (1024*1024)}MB")
+            audio_data.write(chunk)
+        
+        audio_data.seek(0)
+        
+        # Detecta extensão do arquivo
+        path = urlparse(url).path.lower()
+        file_extension = '.mp3'  # padrão
+        for ext in ALLOWED_AUDIO_EXTENSIONS:
+            if path.endswith(ext):
+                file_extension = ext
+                break
+        
+        # Define nome do arquivo temporário
+        audio_data.name = f"audio{file_extension}"
+        
+        print(f"Áudio baixado ({downloaded / (1024*1024):.2f}MB), iniciando transcrição com Whisper...")
+        
+        # Transcreve com Whisper API
+        transcript = openai_client.audio.transcriptions.create(
+            model="whisper-1",
+            file=audio_data
+        )
+        
+        transcribed_text = transcript.text
+        print(f"✓ Transcrição concluída ({len(transcribed_text)} caracteres)")
+        
+        return transcribed_text
+        
+    except Exception as e:
+        raise ValueError(f"Erro ao transcrever áudio: {str(e)}")
 
 def process_queue():
     """Thread que processa a fila de requisições pendentes"""
