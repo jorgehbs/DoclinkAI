@@ -85,11 +85,28 @@ Recebe nova requisição para processamento
 }
 ```
 
-**Com áudio (Transcrição + Análise):** 🎤
+**Com áudio único (Transcrição + Análise):** 🎤
 ```json
 {
   "prompt": "Resuma esta consulta médica",
   "audio_url": "https://exemplo.com/consulta-paciente.mp3",
+  "callback_url": "https://seu-app.com/callback",
+  "metadata": {
+    "conversationId": 105,
+    "sequenceId": "seq_abc123"
+  }
+}
+```
+
+**Com múltiplos áudios (Transcrições + Análise Combinada):** 🎤🎤🎤
+```json
+{
+  "prompt": "Transcreva e resuma estas 3 consultas médicas",
+  "audio_urls": [
+    "https://exemplo.com/consulta1.mp3",
+    "https://exemplo.com/consulta2.m4a",
+    "https://exemplo.com/consulta3.wav"
+  ],
   "callback_url": "https://seu-app.com/callback",
   "metadata": {
     "conversationId": 105,
@@ -118,7 +135,8 @@ Recebe nova requisição para processamento
 - **Imagens**: PNG, JPG, JPEG, GIF, BMP, TIFF (com OCR via Tesseract)
 - **Áudios**: MP3, MP4, WAV, M4A, MPEG, MPGA, WebM (transcrição via Whisper API) 🎤
 - Pode misturar formatos diferentes no mesmo array de file_urls
-- Limite: 50MB para arquivos, 25MB para áudios
+- Pode enviar múltiplos áudios no mesmo array de audio_urls
+- Limite: 50MB por arquivo, 25MB por áudio (individual)
 
 ### GET /api/status/{request_id}
 Consulta status de requisição específica
@@ -238,6 +256,14 @@ const { request_id } = await response.json();
 - **Frontend**: HTML/CSS/JavaScript vanilla
 
 ## Últimas Mudanças
+- **24/10/2025 (v6)**: Implementado suporte para múltiplos áudios 🎤🎤🎤
+  - Aceita campo `audio_urls` (array) nas requisições
+  - Processa e transcreve múltiplos áudios em uma única requisição
+  - Combina todas as transcrições com identificação de origem (Áudio 1, 2, 3...)
+  - GPT-4o recebe contexto completo de todos os áudios
+  - Mantém retrocompatibilidade com audio_url (singular)
+  - Ideal para múltiplas consultas, reuniões ou gravações sequenciais
+
 - **22/10/2025 (v5)**: Implementado suporte para transcrição de áudio 🎤
   - Aceita campo `audio_url` nas requisições
   - Transcrição automática com Whisper API (OpenAI)
