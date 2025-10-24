@@ -34,6 +34,22 @@ MAX_AUDIO_SIZE = 25 * 1024 * 1024  # 25MB (limite da Whisper API)
 ALLOWED_EXTENSIONS = {'.pdf', '.docx', '.doc', '.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tiff'}
 ALLOWED_AUDIO_EXTENSIONS = {'.mp3', '.mp4', '.mpeg', '.mpga', '.m4a', '.wav', '.webm'}
 
+# Sistema de logging em memória
+processing_logs = []
+MAX_LOGS = 200
+
+def add_log(message, level="INFO"):
+    """Adiciona log ao sistema de logging em memória"""
+    log_entry = {
+        "timestamp": datetime.now().isoformat(),
+        "level": level,
+        "message": message
+    }
+    processing_logs.append(log_entry)
+    if len(processing_logs) > MAX_LOGS:
+        processing_logs.pop(0)
+    print(f"[{level}] {message}")  # Também imprime no console
+
 def get_db_connection():
     """Cria conexão com o banco de dados"""
     return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
@@ -109,6 +125,8 @@ def download_file_from_url(url):
 def extract_text_from_pdf(file_data):
     """Extrai texto de arquivo PDF com fallback automático para OCR"""
     try:
+        add_log("🔍 Iniciando extração de PDF...")
+        
         # Primeira tentativa: pypdf (rápido, funciona com PDFs de texto real)
         file_data.seek(0)
         pdf = PdfReader(file_data)
@@ -117,39 +135,48 @@ def extract_text_from_pdf(file_data):
             text += page.extract_text() + "\n"
         text = text.strip()
         
+        add_log(f"📄 pypdf extraiu {len(text)} caracteres")
+        
         # Se extraiu texto suficiente, retorna
         if len(text) > 100:
-            print(f"✓ PDF extraído com pypdf ({len(text)} caracteres)")
+            add_log(f"✓ PDF extraído com pypdf ({len(text)} caracteres) - texto suficiente, OCR não necessário", "SUCCESS")
             return text
         
         # Se texto vazio ou muito curto, usa OCR (PDFs digitalizados)
-        print(f"⚠ PDF com pouco texto ({len(text)} chars), aplicando OCR...")
+        add_log(f"⚠ PDF com pouco texto ({len(text)} chars), APLICANDO OCR AUTOMÁTICO...", "WARNING")
         file_data.seek(0)
         
         # Abre PDF com PyMuPDF e converte páginas em imagens
+        add_log("🖼 Convertendo PDF em imagens com PyMuPDF...")
         pdf_document = fitz.open(stream=file_data.read(), filetype="pdf")
+        add_log(f"📑 PDF tem {len(pdf_document)} página(s)")
         
         ocr_text = ""
         for page_num in range(len(pdf_document)):
-            print(f"  OCR na página {page_num + 1}/{len(pdf_document)}...")
+            add_log(f"  🔍 OCR na página {page_num + 1}/{len(pdf_document)}...")
             page = pdf_document[page_num]
             
             # Renderiza página como imagem em alta resolução
             pix = page.get_pixmap(matrix=fitz.Matrix(300/72, 300/72))
             img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            add_log(f"    Imagem renderizada: {pix.width}x{pix.height} pixels")
             
             # Aplica OCR
+            add_log(f"    Aplicando Tesseract OCR (português + inglês)...")
             page_text = pytesseract.image_to_string(img, lang='por+eng')
+            add_log(f"    ✓ Página {page_num + 1}: {len(page_text)} caracteres extraídos")
             ocr_text += page_text + "\n"
         
         pdf_document.close()
         
         ocr_text = ocr_text.strip()
-        print(f"✓ OCR concluído ({len(ocr_text)} caracteres extraídos)")
+        add_log(f"✅ OCR CONCLUÍDO! Total extraído: {len(ocr_text)} caracteres", "SUCCESS")
+        add_log(f"📝 Primeiros 200 chars do OCR: {ocr_text[:200]}...")
         
         return ocr_text if ocr_text else text
         
     except Exception as e:
+        add_log(f"❌ ERRO ao extrair texto do PDF: {str(e)}", "ERROR")
         raise ValueError(f"Erro ao extrair texto do PDF: {str(e)}")
 
 def extract_text_from_docx(file_data):
@@ -855,6 +882,25 @@ def get_stats():
             'total': total,
             'by_status': stats_by_status,
             'avg_processing_time_seconds': round(avg_processing_time, 2) if avg_processing_time else 0
+        }), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/logs', methods=['GET'])
+def get_logs():
+    """Retorna os logs de processamento para debugging"""
+    try:
+        limit = request.args.get('limit', 100, type=int)
+        limit = min(limit, MAX_LOGS)  # Não permite mais que MAX_LOGS
+        
+        # Retorna os últimos N logs
+        recent_logs = processing_logs[-limit:] if processing_logs else []
+        
+        return jsonify({
+            'logs': recent_logs,
+            'total': len(processing_logs),
+            'showing': len(recent_logs)
         }), 200
         
     except Exception as e:
