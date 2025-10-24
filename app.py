@@ -271,6 +271,36 @@ def transcribe_audio_from_url(url):
     except Exception as e:
         raise ValueError(f"Erro ao transcrever áudio: {str(e)}")
 
+def process_multiple_audios_from_urls(audio_urls):
+    """Processa múltiplos áudios de URLs e combina as transcrições"""
+    if not audio_urls or not isinstance(audio_urls, list):
+        raise ValueError("audio_urls deve ser uma lista de URLs")
+    
+    combined_transcriptions = ""
+    
+    for index, audio_url in enumerate(audio_urls, 1):
+        try:
+            print(f"Processando áudio {index}/{len(audio_urls)}: {audio_url}")
+            transcribed_text = transcribe_audio_from_url(audio_url)
+            
+            # Adiciona identificação do áudio
+            combined_transcriptions += f"\n{'='*60}\n"
+            combined_transcriptions += f"ÁUDIO {index}\n"
+            combined_transcriptions += f"{'='*60}\n\n"
+            combined_transcriptions += transcribed_text + "\n\n"
+            
+            print(f"✓ Áudio {index} transcrito com sucesso ({len(transcribed_text)} caracteres)")
+            
+        except Exception as e:
+            error_msg = f"Erro ao processar áudio {index} ({audio_url}): {str(e)}"
+            print(f"✗ {error_msg}")
+            combined_transcriptions += f"\n{'='*60}\n"
+            combined_transcriptions += f"ÁUDIO {index} - ERRO\n"
+            combined_transcriptions += f"{'='*60}\n"
+            combined_transcriptions += f"Não foi possível transcrever: {str(e)}\n\n"
+    
+    return combined_transcriptions.strip()
+
 def process_queue():
     """Thread que processa a fila de requisições pendentes"""
     while True:
@@ -352,8 +382,23 @@ def process_queue():
                             print(f"Erro ao processar arquivo de URL: {file_error}")
                             raise ValueError(f"Erro ao processar arquivo: {str(file_error)}")
                     
-                    # Processa áudio de URL se fornecido (transcrição com Whisper)
-                    if request_data.get('audio_url'):
+                    # Processa múltiplos áudios de URLs se fornecidos
+                    if request_data.get('audio_urls'):
+                        try:
+                            audio_urls = request_data['audio_urls']
+                            print(f"Processando {len(audio_urls)} áudio(s)...")
+                            combined_transcriptions = process_multiple_audios_from_urls(audio_urls)
+                            messages.append({
+                                "role": "user",
+                                "content": f"Transcrições dos áudios:\n\n{combined_transcriptions}"
+                            })
+                            print(f"Todos os áudios transcritos com sucesso")
+                        except Exception as audio_error:
+                            print(f"Erro ao processar áudios de URLs: {audio_error}")
+                            raise ValueError(f"Erro ao transcrever áudios: {str(audio_error)}")
+                    
+                    # Processa áudio único de URL se fornecido (retrocompatibilidade)
+                    elif request_data.get('audio_url'):
                         try:
                             print(f"Processando áudio de: {request_data['audio_url']}")
                             transcribed_text = transcribe_audio_from_url(request_data['audio_url'])
