@@ -259,12 +259,13 @@ const { request_id } = await response.json();
 
 ## Últimas Mudanças
 - **24/10/2025 (v7)**: Implementado OCR automático para PDFs digitalizados 📄🔍
-  - Detecção inteligente: pypdf primeiro, fallback automático para OCR se texto <100 chars
+  - Detecção inteligente: pypdf primeiro, fallback automático para OCR se texto <800 chars
   - PyMuPDF (fitz) converte páginas PDF em imagens de alta resolução (300 DPI)
   - Tesseract OCR processa imagens com suporte a português + inglês
   - Ideal para laudos médicos escaneados, exames digitalizados, documentos antigos
   - Exemplo: PDF de colonoscopia extraiu 1786 chars por página (antes: 691 chars vazios)
   - Sem dependências externas (poppler removido), tudo Python puro
+  - Sistema de logging detalhado disponível em `/api/logs` para debugging
 
 - **24/10/2025 (v6)**: Implementado suporte para múltiplos áudios 🎤🎤🎤
   - Aceita campo `audio_urls` (array) nas requisições
