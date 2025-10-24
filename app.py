@@ -16,7 +16,7 @@ from pypdf import PdfReader
 from docx import Document
 from PIL import Image
 import pytesseract
-from pdf2image import convert_from_bytes
+import fitz
 
 app = Flask(__name__)
 CORS(app)
@@ -126,14 +126,23 @@ def extract_text_from_pdf(file_data):
         print(f"⚠ PDF com pouco texto ({len(text)} chars), aplicando OCR...")
         file_data.seek(0)
         
-        # Converte PDF em imagens
-        images = convert_from_bytes(file_data.read(), dpi=300)
+        # Abre PDF com PyMuPDF e converte páginas em imagens
+        pdf_document = fitz.open(stream=file_data.read(), filetype="pdf")
         
         ocr_text = ""
-        for i, image in enumerate(images, 1):
-            print(f"  OCR na página {i}/{len(images)}...")
-            page_text = pytesseract.image_to_string(image, lang='por+eng')
+        for page_num in range(len(pdf_document)):
+            print(f"  OCR na página {page_num + 1}/{len(pdf_document)}...")
+            page = pdf_document[page_num]
+            
+            # Renderiza página como imagem em alta resolução
+            pix = page.get_pixmap(matrix=fitz.Matrix(300/72, 300/72))
+            img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+            
+            # Aplica OCR
+            page_text = pytesseract.image_to_string(img, lang='por+eng')
             ocr_text += page_text + "\n"
+        
+        pdf_document.close()
         
         ocr_text = ocr_text.strip()
         print(f"✓ OCR concluído ({len(ocr_text)} caracteres extraídos)")

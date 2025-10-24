@@ -7,7 +7,8 @@ Sistema HUB para receber requisições do Docklinkapp, processar com OpenAI API 
 - **Endpoint de Recepção**: `/api/receive` - Recebe prompt + textos/arquivos/URLs/áudios
 - **Processamento de Arquivos**: Suporte para PDF, Word e Imagens via URL
 - **Transcrição de Áudio**: Whisper API para converter áudio em texto 🎤
-- **Extração de Texto**: PDFs (pypdf), Word (python-docx), Imagens com OCR (pytesseract)
+- **Extração de Texto**: PDFs (pypdf + OCR automático), Word (python-docx), Imagens com OCR (pytesseract)
+- **OCR Inteligente**: Detecção automática de PDFs digitalizados com fallback para PyMuPDF + Tesseract 📄
 - **Processamento Assíncrono**: Fila de processamento com thread dedicada
 - **Integração OpenAI**: Análise de conteúdo usando GPT-4o + Whisper
 - **WebSocket Tempo Real**: Atualizações instantâneas de status via WebSocket
@@ -251,11 +252,20 @@ const { request_id } = await response.json();
 ## Tecnologias
 - **Backend**: Flask + Python 3.11
 - **Banco de Dados**: PostgreSQL
-- **IA**: OpenAI API (GPT-4o)
-- **Processamento de Arquivos**: pypdf, python-docx, Pillow, pytesseract
+- **IA**: OpenAI API (GPT-4o + Whisper)
+- **Processamento de Arquivos**: pypdf, PyMuPDF (fitz), python-docx, Pillow, pytesseract
+- **OCR**: Tesseract com suporte a português e inglês
 - **Frontend**: HTML/CSS/JavaScript vanilla
 
 ## Últimas Mudanças
+- **24/10/2025 (v7)**: Implementado OCR automático para PDFs digitalizados 📄🔍
+  - Detecção inteligente: pypdf primeiro, fallback automático para OCR se texto <100 chars
+  - PyMuPDF (fitz) converte páginas PDF em imagens de alta resolução (300 DPI)
+  - Tesseract OCR processa imagens com suporte a português + inglês
+  - Ideal para laudos médicos escaneados, exames digitalizados, documentos antigos
+  - Exemplo: PDF de colonoscopia extraiu 1786 chars por página (antes: 691 chars vazios)
+  - Sem dependências externas (poppler removido), tudo Python puro
+
 - **24/10/2025 (v6)**: Implementado suporte para múltiplos áudios 🎤🎤🎤
   - Aceita campo `audio_urls` (array) nas requisições
   - Processa e transcreve múltiplos áudios em uma única requisição

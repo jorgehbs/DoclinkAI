@@ -4,7 +4,7 @@ expertMode = true
 
 [nix]
 channel = "stable-25_05"
-packages = ["freetype", "lcms2", "libimagequant", "libjpeg", "libtiff", "libwebp", "libxcrypt", "openjpeg", "poppler_utils", "tcl", "tesseract", "tk", "zlib", "poppler"]
+packages = ["freetype", "gumbo", "harfbuzz", "jbig2dec", "lcms2", "libimagequant", "libjpeg", "libjpeg_turbo", "libtiff", "libwebp", "libxcrypt", "mupdf", "openjpeg", "poppler_utils", "swig", "tcl", "tesseract", "tk", "xcbuild", "zlib"]
 
 [workflows]
 runButton = "Project"
@@ -37,6 +37,10 @@ externalPort = 80
 [[ports]]
 localPort = 34359
 externalPort = 3000
+
+[[ports]]
+localPort = 43779
+externalPort = 3001
 
 [deployment]
 deploymentTarget = "autoscale"
