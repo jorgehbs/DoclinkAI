@@ -16,6 +16,7 @@ from pypdf import PdfReader
 from docx import Document
 from PIL import Image
 import pytesseract
+from pdf2image import convert_from_bytes
 
 app = Flask(__name__)
 CORS(app)
@@ -106,13 +107,39 @@ def download_file_from_url(url):
         raise ValueError(f"Erro ao baixar arquivo: {str(e)}")
 
 def extract_text_from_pdf(file_data):
-    """Extrai texto de arquivo PDF"""
+    """Extrai texto de arquivo PDF com fallback automático para OCR"""
     try:
+        # Primeira tentativa: pypdf (rápido, funciona com PDFs de texto real)
+        file_data.seek(0)
         pdf = PdfReader(file_data)
         text = ""
         for page in pdf.pages:
             text += page.extract_text() + "\n"
-        return text.strip()
+        text = text.strip()
+        
+        # Se extraiu texto suficiente, retorna
+        if len(text) > 100:
+            print(f"✓ PDF extraído com pypdf ({len(text)} caracteres)")
+            return text
+        
+        # Se texto vazio ou muito curto, usa OCR (PDFs digitalizados)
+        print(f"⚠ PDF com pouco texto ({len(text)} chars), aplicando OCR...")
+        file_data.seek(0)
+        
+        # Converte PDF em imagens
+        images = convert_from_bytes(file_data.read(), dpi=300)
+        
+        ocr_text = ""
+        for i, image in enumerate(images, 1):
+            print(f"  OCR na página {i}/{len(images)}...")
+            page_text = pytesseract.image_to_string(image, lang='por+eng')
+            ocr_text += page_text + "\n"
+        
+        ocr_text = ocr_text.strip()
+        print(f"✓ OCR concluído ({len(ocr_text)} caracteres extraídos)")
+        
+        return ocr_text if ocr_text else text
+        
     except Exception as e:
         raise ValueError(f"Erro ao extrair texto do PDF: {str(e)}")
 
