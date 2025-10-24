@@ -603,7 +603,23 @@ def receive_request():
                     'details': message
                 }), 400
         
-        # Valida audio_url se fornecido
+        # Valida audio_urls (múltiplos áudios) se fornecido
+        audio_urls = data.get('audio_urls')
+        if audio_urls:
+            if not isinstance(audio_urls, list):
+                return jsonify({
+                    'error': 'audio_urls deve ser uma lista de URLs'
+                }), 400
+            
+            for idx, url in enumerate(audio_urls):
+                is_valid, message = validate_audio_url(url)
+                if not is_valid:
+                    return jsonify({
+                        'error': f'URL de áudio {idx + 1} inválida',
+                        'details': message
+                    }), 400
+        
+        # Valida audio_url (áudio único) se fornecido (retrocompatibilidade)
         audio_url = data.get('audio_url')
         if audio_url:
             is_valid, message = validate_audio_url(audio_url)
@@ -622,8 +638,8 @@ def receive_request():
         
         cur.execute("""
             INSERT INTO requests 
-            (prompt, text_content, file_content, file_url, file_urls, audio_url, docklinkapp_callback_url, metadata)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            (prompt, text_content, file_content, file_url, file_urls, audio_url, audio_urls, docklinkapp_callback_url, metadata)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id
         """, (
             data.get('prompt'),
@@ -632,6 +648,7 @@ def receive_request():
             file_url,
             json.dumps(file_urls) if file_urls else None,
             audio_url,
+            json.dumps(audio_urls) if audio_urls else None,
             callback_url,
             json.dumps(metadata) if metadata else None
         ))
