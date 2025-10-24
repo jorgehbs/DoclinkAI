@@ -137,8 +137,8 @@ def extract_text_from_pdf(file_data):
         
         add_log(f"📄 pypdf extraiu {len(text)} caracteres")
         
-        # Se extraiu texto suficiente, retorna
-        if len(text) > 100:
+        # Se extraiu texto suficiente, retorna (threshold aumentado para detectar PDFs com só cabeçalhos)
+        if len(text) > 800:
             add_log(f"✓ PDF extraído com pypdf ({len(text)} caracteres) - texto suficiente, OCR não necessário", "SUCCESS")
             return text
         
