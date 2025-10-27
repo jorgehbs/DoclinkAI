@@ -122,6 +122,115 @@ def download_file_from_url(url):
     except http_requests.exceptions.RequestException as e:
         raise ValueError(f"Erro ao baixar arquivo: {str(e)}")
 
+def deduplicate_ocr_text(text, num_pages=1):
+    """
+    Remove duplicações comuns em PDFs médicos:
+    - Cabeçalhos/rodapés repetidos em todas as páginas
+    - Metadados redundantes (paciente, data, convênio, etc)
+    - Assinaturas digitais duplicadas
+    - Linhas completamente idênticas
+    """
+    try:
+        add_log(f"🧹 Iniciando deduplicação de texto OCR ({len(text)} caracteres, {num_pages} páginas)...")
+        original_length = len(text)
+        
+        lines = text.split('\n')
+        add_log(f"  📄 Total de linhas: {len(lines)}")
+        
+        # 1. Detecta e remove linhas que aparecem em todas as páginas (cabeçalhos/rodapés)
+        if num_pages > 1:
+            line_counts = {}
+            for line in lines:
+                stripped = line.strip()
+                if len(stripped) > 10:  # Ignora linhas muito curtas
+                    line_counts[stripped] = line_counts.get(stripped, 0) + 1
+            
+            # Linhas que aparecem exatamente num_pages vezes = cabeçalho/rodapé
+            repeated_headers = {line for line, count in line_counts.items() if count >= num_pages}
+            
+            if repeated_headers:
+                add_log(f"  🔍 Detectados {len(repeated_headers)} cabeçalhos/rodapés repetidos")
+                # Mantém só primeira ocorrência
+                seen_headers = set()
+                deduplicated_lines = []
+                for line in lines:
+                    stripped = line.strip()
+                    if stripped in repeated_headers:
+                        if stripped not in seen_headers:
+                            deduplicated_lines.append(line)
+                            seen_headers.add(stripped)
+                    else:
+                        deduplicated_lines.append(line)
+                lines = deduplicated_lines
+                add_log(f"  ✓ {len(repeated_headers) * (num_pages - 1)} linhas de cabeçalho/rodapé removidas")
+        
+        # 2. Remove linhas duplicadas consecutivas (ex: assinatura digital repetida)
+        deduplicated_lines = []
+        prev_line = None
+        consecutive_removed = 0
+        for line in lines:
+            stripped = line.strip()
+            if stripped != prev_line or len(stripped) == 0:
+                deduplicated_lines.append(line)
+                prev_line = stripped
+            else:
+                consecutive_removed += 1
+        lines = deduplicated_lines
+        if consecutive_removed > 0:
+            add_log(f"  ✓ {consecutive_removed} linhas consecutivas duplicadas removidas")
+        
+        # 3. Consolida metadados médicos comuns (aparecem múltiplas vezes)
+        metadata_patterns = [
+            'Paciente:', 'Data:', 'Convênio:', 'Sexo:', 'Idade:', 
+            'Data de Nascimento:', 'Solicitante:', 'CRM', 'CPF:'
+        ]
+        
+        metadata_lines = {}
+        non_metadata_lines = []
+        
+        for line in lines:
+            is_metadata = False
+            for pattern in metadata_patterns:
+                if pattern in line and len(line.strip()) < 200:  # Metadados são curtos
+                    if pattern not in metadata_lines:
+                        metadata_lines[pattern] = line
+                    is_metadata = True
+                    break
+            if not is_metadata:
+                non_metadata_lines.append(line)
+        
+        if metadata_lines:
+            add_log(f"  ✓ {len(metadata_lines)} tipos de metadados consolidados")
+            # Reconstrói: metadados primeiro, depois conteúdo
+            lines = list(metadata_lines.values()) + [''] + non_metadata_lines
+        
+        # 4. Remove assinaturas digitais repetidas (mantém só última)
+        signature_indices = []
+        for i, line in enumerate(lines):
+            if 'assinado eletronicamente' in line.lower() or 'assinatura eletrônica' in line.lower():
+                signature_indices.append(i)
+        
+        if len(signature_indices) > 1:
+            add_log(f"  ✓ {len(signature_indices) - 1} assinaturas digitais duplicadas removidas")
+            # Remove todas menos a última
+            lines = [line for i, line in enumerate(lines) if i not in signature_indices[:-1]]
+        
+        # Reconstrói texto
+        deduplicated_text = '\n'.join(lines).strip()
+        final_length = len(deduplicated_text)
+        reduction = ((original_length - final_length) / original_length * 100) if original_length > 0 else 0
+        
+        add_log(f"✅ DEDUPLICAÇÃO CONCLUÍDA!", "SUCCESS")
+        add_log(f"  📊 Antes: {original_length} caracteres")
+        add_log(f"  📊 Depois: {final_length} caracteres")
+        add_log(f"  📊 Redução: {reduction:.1f}% ({original_length - final_length} caracteres removidos)")
+        
+        return deduplicated_text
+        
+    except Exception as e:
+        add_log(f"⚠️ Erro na deduplicação (usando texto original): {str(e)}", "WARNING")
+        return text
+
 def extract_text_from_pdf(file_data):
     """Extrai texto de arquivo PDF com fallback automático para OCR"""
     try:
@@ -130,16 +239,19 @@ def extract_text_from_pdf(file_data):
         # Primeira tentativa: pypdf (rápido, funciona com PDFs de texto real)
         file_data.seek(0)
         pdf = PdfReader(file_data)
+        num_pages = len(pdf.pages)
         text = ""
         for page in pdf.pages:
             text += page.extract_text() + "\n"
         text = text.strip()
         
-        add_log(f"📄 pypdf extraiu {len(text)} caracteres")
+        add_log(f"📄 pypdf extraiu {len(text)} caracteres de {num_pages} páginas")
         
         # Se extraiu texto suficiente, retorna (threshold aumentado para detectar PDFs com só cabeçalhos)
         if len(text) > 800:
             add_log(f"✓ PDF extraído com pypdf ({len(text)} caracteres) - texto suficiente, OCR não necessário", "SUCCESS")
+            # Aplica deduplicação mesmo em PDFs de texto
+            text = deduplicate_ocr_text(text, num_pages)
             return text
         
         # Se texto vazio ou muito curto, usa OCR (PDFs digitalizados)
@@ -149,11 +261,12 @@ def extract_text_from_pdf(file_data):
         # Abre PDF com PyMuPDF e converte páginas em imagens
         add_log("🖼 Convertendo PDF em imagens com PyMuPDF...")
         pdf_document = fitz.open(stream=file_data.read(), filetype="pdf")
-        add_log(f"📑 PDF tem {len(pdf_document)} página(s)")
+        num_pages = len(pdf_document)
+        add_log(f"📑 PDF tem {num_pages} página(s)")
         
         ocr_text = ""
-        for page_num in range(len(pdf_document)):
-            add_log(f"  🔍 OCR na página {page_num + 1}/{len(pdf_document)}...")
+        for page_num in range(num_pages):
+            add_log(f"  🔍 OCR na página {page_num + 1}/{num_pages}...")
             page = pdf_document[page_num]
             
             # Renderiza página como imagem em alta resolução
@@ -170,8 +283,12 @@ def extract_text_from_pdf(file_data):
         pdf_document.close()
         
         ocr_text = ocr_text.strip()
-        add_log(f"✅ OCR CONCLUÍDO! Total extraído: {len(ocr_text)} caracteres", "SUCCESS")
-        add_log(f"📝 Primeiros 200 chars do OCR: {ocr_text[:200]}...")
+        add_log(f"✅ OCR CONCLUÍDO! Total extraído: {len(ocr_text)} caracteres de {num_pages} páginas", "SUCCESS")
+        
+        # Aplica deduplicação no texto OCR
+        ocr_text = deduplicate_ocr_text(ocr_text, num_pages)
+        
+        add_log(f"📝 Primeiros 200 chars finais: {ocr_text[:200]}...")
         
         return ocr_text if ocr_text else text
         
