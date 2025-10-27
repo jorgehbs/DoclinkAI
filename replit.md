@@ -258,6 +258,17 @@ const { request_id } = await response.json();
 - **Frontend**: HTML/CSS/JavaScript vanilla
 
 ## Últimas Mudanças
+- **27/10/2025 (v8)**: Implementada deduplicação inteligente de texto OCR 🧹🎯
+  - Remove cabeçalhos/rodapés repetidos em todas as páginas (ex: nome paciente, data)
+  - Consolida metadados médicos (Paciente, Convênio, CRM, etc) em uma única ocorrência
+  - Elimina linhas duplicadas consecutivas (ex: assinaturas digitais)
+  - Remove assinaturas eletrônicas repetidas (mantém só última)
+  - **Redução típica: 10-15% de caracteres** em documentos médicos
+  - **Soluciona erro de limite de tokens do GPT-4o** (30.000 tokens max)
+  - Exemplo real: PDF colonoscopia 2.278 chars → 2.034 chars (244 removidos, 10.7% redução)
+  - Aplicado automaticamente após pypdf e OCR, transparente para o usuário
+  - Logging detalhado mostra antes/depois e percentual de redução
+
 - **24/10/2025 (v7)**: Implementado OCR automático para PDFs digitalizados 📄🔍
   - Detecção inteligente: pypdf primeiro, fallback automático para OCR se texto <800 chars
   - PyMuPDF (fitz) converte páginas PDF em imagens de alta resolução (300 DPI)
