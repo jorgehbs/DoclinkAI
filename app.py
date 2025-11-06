@@ -512,7 +512,8 @@ def process_queue():
                 socketio.emit('request_update', {
                     'request_id': request_data['id'],
                     'status': 'processing',
-                    'timestamp': datetime.now().isoformat()
+                    'timestamp': datetime.now().isoformat(),
+                    'metadata': request_data.get('metadata')
                 })
                 
                 try:
@@ -642,7 +643,8 @@ def process_queue():
                         'request_id': request_data['id'],
                         'status': 'error',
                         'error_message': str(e),
-                        'timestamp': datetime.now().isoformat()
+                        'timestamp': datetime.now().isoformat(),
+                        'metadata': request_data.get('metadata')
                     })
             
             cur.close()

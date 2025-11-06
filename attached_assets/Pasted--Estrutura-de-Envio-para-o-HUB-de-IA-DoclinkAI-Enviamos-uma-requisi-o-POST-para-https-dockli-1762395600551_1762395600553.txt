@@ -1,0 +1,71 @@
+📤 Estrutura de Envio para o HUB de IA (DoclinkAI)
+Enviamos uma requisição POST para https://docklinkai.replit.app/api/receive com as seguintes estruturas:
+
+Para Resumos de Exames (PDFs/Imagens):
+{
+  "prompt": "Texto do prompt configurado (descritivo, alterados ou completo)",
+  "file_urls": [
+    "https://doclinkapp.replit.app/media/arquivo1.pdf",
+    "https://doclinkapp.replit.app/media/arquivo2.jpg"
+  ],
+  "metadata": {
+    "conversationId": "123456",
+    "sequenceId": "seq_abc123",
+    "messageIds": [101, 102, 103],
+    "medicoId": "5c6ca6c7-4870-452b-a7f4-83d203d8793a",
+    "type": "exam",
+    "auto": true  // Apenas em resumos automáticos
+  }
+}
+
+Para Resumos de Áudios:
+{
+  "prompt": "Texto do prompt para transcrição/consulta",
+  "audio_urls": [
+    "https://doclinkapp.replit.app/media/audio1.mp3",
+    "https://doclinkapp.replit.app/media/audio2.mp3"
+  ],
+  "metadata": {
+    "conversationId": "123456",
+    "sequenceId": "seq_xyz789",
+    "messageIds": [201, 202],
+    "medicoId": "5c6ca6c7-4870-452b-a7f4-83d203d8793a",
+    "type": "audio",
+    "auto": true  // Apenas em resumos automáticos
+  }
+}
+
+📥 Estrutura de Resposta do HUB via WebSocket
+O HUB processa a requisição assincronamente e retorna via WebSocket no evento request_update:
+
+{
+  "request_id": "req_unique_id_123",
+  "status": "completed",
+  "response": "## Resumo dos Exames\n\n**Paciente:** João Silva, 45 anos\n**Data:** 06/11/2024\n\n### Exames Alterados:\n- Glicemia: 145 mg/dL (elevada)\n- Colesterol Total: 220 mg/dL (limítrofe alto)\n\n### Exames Normais:\n- Hemograma completo\n- Função renal",
+  "metadata": {
+    "conversationId": "123456",
+    "sequenceId": "seq_abc123",
+    "messageIds": [101, 102, 103],
+    "medicoId": "5c6ca6c7-4870-452b-a7f4-83d203d8793a",
+    "type": "exam"
+  }
+}
+
+🔑 Campos Importantes:
+No Envio:
+prompt: Define o tipo de resumo (descritivo, alterados, completo)
+file_urls/audio_urls: URLs absolutas dos arquivos a processar
+medicoId: NOVO! Identifica qual médico fez a requisição
+sequenceId: ID único da sequência de mensagens
+auto: Boolean indicando se é resumo automático
+Na Resposta:
+request_id: ID único da requisição para rastreabilidade
+status: Status do processamento (completed, error, processing)
+response: Texto formatado em Markdown com o resumo
+metadata: Todos os dados originais para roteamento correto
+🔐 Isolamento Multi-tenant:
+Com o medicoId agora incluído, o HUB pode:
+
+Processar requisições com contexto do médico específico
+Retornar a resposta com o medicoId no metadata
+O servidor DocLink usa esse medicoId para rotear via WebSocket apenas para a sala correta do médico
