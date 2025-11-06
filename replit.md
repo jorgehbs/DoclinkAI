@@ -170,7 +170,15 @@ Emitido sempre que uma requisição muda de status (processing, completed, error
 {
   "request_id": 123,
   "status": "processing",
-  "timestamp": "2025-10-21T20:15:32.123456"
+  "timestamp": "2025-10-21T20:15:32.123456",
+  "metadata": {
+    "conversationId": 105,
+    "sequenceId": "seq_abc123",
+    "messageIds": [1, 2, 3],
+    "medicoId": "5c6ca6c7-4870-452b-a7f4-83d203d8793a",
+    "type": "exam",
+    "auto": true
+  }
 }
 ```
 
@@ -184,7 +192,10 @@ Emitido sempre que uma requisição muda de status (processing, completed, error
   "metadata": {
     "conversationId": 105,
     "sequenceId": "seq_abc123",
-    "messageIds": [1, 2, 3]
+    "messageIds": [1, 2, 3],
+    "medicoId": "5c6ca6c7-4870-452b-a7f4-83d203d8793a",
+    "type": "exam",
+    "auto": true
   }
 }
 ```
@@ -195,7 +206,15 @@ Emitido sempre que uma requisição muda de status (processing, completed, error
   "request_id": 123,
   "status": "error",
   "error_message": "Descrição do erro",
-  "timestamp": "2025-10-21T20:16:45.789012"
+  "timestamp": "2025-10-21T20:16:45.789012",
+  "metadata": {
+    "conversationId": 105,
+    "sequenceId": "seq_abc123",
+    "messageIds": [1, 2, 3],
+    "medicoId": "5c6ca6c7-4870-452b-a7f4-83d203d8793a",
+    "type": "exam",
+    "auto": true
+  }
 }
 ```
 
@@ -258,6 +277,14 @@ const { request_id } = await response.json();
 - **Frontend**: HTML/CSS/JavaScript vanilla
 
 ## Últimas Mudanças
+- **27/10/2025 (v9)**: Implementado suporte multi-tenant com medicoId 👥🔐
+  - **BREAKING CHANGE**: Todos os eventos WebSocket agora incluem `metadata` completo
+  - Eventos `request_update` (processing, completed, error) retornam `medicoId` no metadata
+  - Permite roteamento de respostas para médico específico no DocLink
+  - DocLink pode emitir via WebSocket apenas para sala do médico correto
+  - Garante isolamento de dados entre múltiplos médicos simultâneos
+  - Callback HTTP já retornava metadata, agora WebSocket também retorna em TODOS os eventos
+
 - **27/10/2025 (v8)**: Implementada deduplicação inteligente de texto OCR 🧹🎯
   - Remove cabeçalhos/rodapés repetidos em todas as páginas (ex: nome paciente, data)
   - Consolida metadados médicos (Paciente, Convênio, CRM, etc) em uma única ocorrência
