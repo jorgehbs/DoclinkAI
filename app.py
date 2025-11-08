@@ -1,6 +1,6 @@
 import os
 import json
-from datetime import datetime
+from datetime import datetime, date, timedelta
 from flask import Flask, request, jsonify, render_template
 from flask_cors import CORS
 from flask_socketio import SocketIO, emit
@@ -17,6 +17,10 @@ from docx import Document
 from PIL import Image
 import pytesseract
 import fitz
+import hashlib
+import secrets
+from functools import wraps
+from collections import defaultdict
 
 app = Flask(__name__)
 CORS(app)
@@ -38,6 +42,10 @@ ALLOWED_AUDIO_EXTENSIONS = {'.mp3', '.mp4', '.mpeg', '.mpga', '.m4a', '.wav', '.
 processing_logs = []
 MAX_LOGS = 200
 
+# Rate limiting em memória
+rate_limit_cache = defaultdict(lambda: {'minute': {'count': 0, 'reset_at': datetime.now()}, 
+                                        'day': {'count': 0, 'reset_at': date.today()}})
+
 def add_log(message, level="INFO"):
     """Adiciona log ao sistema de logging em memória"""
     log_entry = {
@@ -53,6 +61,176 @@ def add_log(message, level="INFO"):
 def get_db_connection():
     """Cria conexão com o banco de dados"""
     return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+
+def generate_api_key():
+    """Gera uma nova API Key segura"""
+    # Gera 32 bytes aleatórios (256 bits de entropia)
+    raw_key = secrets.token_urlsafe(32)
+    # Prefixo para identificação fácil
+    prefix = "hub_" + raw_key[:6]
+    # Hash da key para armazenar no banco
+    key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
+    
+    return raw_key, prefix, key_hash
+
+def verify_api_key(provided_key):
+    """Verifica se a API Key é válida e ativa"""
+    try:
+        # Calcula hash da key fornecida
+        key_hash = hashlib.sha256(provided_key.encode()).hexdigest()
+        
+        conn = get_db_connection()
+        cur = conn.cursor()
+        
+        # Busca a API Key no banco
+        cur.execute("""
+            SELECT * FROM api_keys 
+            WHERE key_hash = %s AND is_active = TRUE
+        """, (key_hash,))
+        
+        api_key_data = cur.fetchone()
+        
+        if not api_key_data:
+            cur.close()
+            conn.close()
+            return None, "API Key inválida ou inativa"
+        
+        # Atualiza last_used_at
+        cur.execute("""
+            UPDATE api_keys 
+            SET last_used_at = NOW()
+            WHERE id = %s
+        """, (api_key_data['id'],))
+        
+        conn.commit()
+        cur.close()
+        conn.close()
+        
+        return api_key_data, None
+        
+    except Exception as e:
+        add_log(f"Erro ao verificar API Key: {str(e)}", "ERROR")
+        return None, "Erro ao verificar API Key"
+
+def check_rate_limit(api_key_data):
+    """Verifica rate limiting para a API Key"""
+    try:
+        api_key_id = api_key_data['id']
+        now = datetime.now()
+        today = date.today()
+        
+        conn = get_db_connection()
+        cur = conn.cursor()
+        
+        # Verifica se precisa resetar contador diário
+        if api_key_data['daily_reset_at'] < today:
+            cur.execute("""
+                UPDATE api_keys 
+                SET daily_request_count = 0, daily_reset_at = %s
+                WHERE id = %s
+            """, (today, api_key_id))
+            api_key_data['daily_request_count'] = 0
+        
+        # Verifica rate limit diário
+        if api_key_data['daily_request_count'] >= api_key_data['rate_limit_per_day']:
+            cur.close()
+            conn.close()
+            return False, f"Limite diário excedido ({api_key_data['rate_limit_per_day']} requisições/dia)"
+        
+        # Verifica rate limit por minuto usando cache em memória
+        cache = rate_limit_cache[api_key_id]
+        if (now - cache['minute']['reset_at']).total_seconds() > 60:
+            cache['minute'] = {'count': 0, 'reset_at': now}
+        
+        if cache['minute']['count'] >= api_key_data['rate_limit_per_minute']:
+            cur.close()
+            conn.close()
+            return False, f"Limite por minuto excedido ({api_key_data['rate_limit_per_minute']} requisições/minuto)"
+        
+        # Incrementa contadores
+        cache['minute']['count'] += 1
+        
+        cur.execute("""
+            UPDATE api_keys 
+            SET request_count = request_count + 1,
+                daily_request_count = daily_request_count + 1
+            WHERE id = %s
+        """, (api_key_id,))
+        
+        conn.commit()
+        cur.close()
+        conn.close()
+        
+        return True, None
+        
+    except Exception as e:
+        add_log(f"Erro ao verificar rate limit: {str(e)}", "ERROR")
+        return False, "Erro ao verificar limite de requisições"
+
+def require_api_key(f):
+    """Decorator para endpoints que requerem API Key"""
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        # Extrai API Key do header Authorization
+        auth_header = request.headers.get('Authorization', '')
+        
+        if not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'API Key não fornecida. Use header Authorization: Bearer YOUR_API_KEY'}), 401
+        
+        api_key = auth_header.replace('Bearer ', '').strip()
+        
+        # Verifica se a API Key é válida
+        api_key_data, error = verify_api_key(api_key)
+        if not api_key_data:
+            return jsonify({'error': error}), 401
+        
+        # Verifica rate limiting
+        allowed, error = check_rate_limit(api_key_data)
+        if not allowed:
+            return jsonify({'error': error}), 429
+        
+        # Adiciona dados da API Key ao request
+        request.api_key_data = api_key_data
+        
+        return f(*args, **kwargs)
+    
+    return decorated_function
+
+def log_api_request(api_key_id, endpoint, method, request_body, response_body, status_code, 
+                   processing_time_ms, error_message=None, request_id=None):
+    """Registra requisição da API externa para auditoria"""
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        
+        ip_address = request.remote_addr or request.headers.get('X-Forwarded-For', 'unknown')
+        user_agent = request.headers.get('User-Agent', 'unknown')
+        
+        cur.execute("""
+            INSERT INTO api_requests 
+            (api_key_id, endpoint, method, request_body, response_body, status_code, 
+             ip_address, user_agent, processing_time_ms, error_message, request_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """, (
+            api_key_id,
+            endpoint,
+            method,
+            json.dumps(request_body) if request_body else None,
+            json.dumps(response_body) if response_body else None,
+            status_code,
+            ip_address,
+            user_agent,
+            processing_time_ms,
+            error_message,
+            request_id
+        ))
+        
+        conn.commit()
+        cur.close()
+        conn.close()
+        
+    except Exception as e:
+        add_log(f"Erro ao registrar requisição API: {str(e)}", "ERROR")
 
 def validate_file_url(url):
     """Valida URL de arquivo para download seguro"""
@@ -1020,6 +1198,274 @@ def get_logs():
             'logs': recent_logs,
             'total': len(processing_logs),
             'showing': len(recent_logs)
+        }), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+# ============================================================================
+# API EXTERNA V1 - ENDPOINTS PARA TERCEIROS
+# ============================================================================
+
+@app.route('/api/v1/summary', methods=['POST'])
+@require_api_key
+def api_v1_summary():
+    """
+    Endpoint para API externa processar resumos com IA
+    
+    Estrutura de requisição esperada:
+    {
+        "usuario": {
+            "id": "user_123",
+            "nome": "Sistema Externo XYZ"
+        },
+        "paciente": {
+            "id": "patient_456", 
+            "nome": "João Silva",
+            "cpf": "123.456.789-00"
+        },
+        "textos": ["texto1", "texto2", "..."],
+        "prompt": "Resuma este histórico médico"
+    }
+    
+    Retorna:
+    {
+        "usuario": {...},
+        "paciente": {...},
+        "texto_resumido": "Resumo gerado pela IA...",
+        "request_id": 123,
+        "processado_em": "2025-11-06T..."
+    }
+    """
+    start_time = datetime.now()
+    api_key_data = request.api_key_data
+    
+    try:
+        # Validação do corpo da requisição
+        data = request.get_json()
+        
+        if not data:
+            error_msg = "Corpo da requisição vazio"
+            log_api_request(api_key_data['id'], '/api/v1/summary', 'POST', 
+                          None, {"error": error_msg}, 400,
+                          int((datetime.now() - start_time).total_seconds() * 1000),
+                          error_msg)
+            return jsonify({'error': error_msg}), 400
+        
+        # Validação de campos obrigatórios
+        required_fields = ['usuario', 'paciente', 'textos', 'prompt']
+        missing_fields = [field for field in required_fields if field not in data]
+        
+        if missing_fields:
+            error_msg = f"Campos obrigatórios faltando: {', '.join(missing_fields)}"
+            log_api_request(api_key_data['id'], '/api/v1/summary', 'POST',
+                          data, {"error": error_msg}, 400,
+                          int((datetime.now() - start_time).total_seconds() * 1000),
+                          error_msg)
+            return jsonify({'error': error_msg}), 400
+        
+        # Validação da estrutura do usuário
+        usuario = data.get('usuario', {})
+        if not isinstance(usuario, dict) or not usuario.get('id') or not usuario.get('nome'):
+            error_msg = "Estrutura de 'usuario' inválida. Deve conter 'id' e 'nome'"
+            log_api_request(api_key_data['id'], '/api/v1/summary', 'POST',
+                          data, {"error": error_msg}, 400,
+                          int((datetime.now() - start_time).total_seconds() * 1000),
+                          error_msg)
+            return jsonify({'error': error_msg}), 400
+        
+        # Validação da estrutura do paciente
+        paciente = data.get('paciente', {})
+        if not isinstance(paciente, dict) or not paciente.get('id') or not paciente.get('nome'):
+            error_msg = "Estrutura de 'paciente' inválida. Deve conter 'id', 'nome' e opcionalmente 'cpf'"
+            log_api_request(api_key_data['id'], '/api/v1/summary', 'POST',
+                          data, {"error": error_msg}, 400,
+                          int((datetime.now() - start_time).total_seconds() * 1000),
+                          error_msg)
+            return jsonify({'error': error_msg}), 400
+        
+        # Validação dos textos
+        textos = data.get('textos', [])
+        if not isinstance(textos, list) or len(textos) == 0:
+            error_msg = "Campo 'textos' deve ser uma lista não vazia de strings"
+            log_api_request(api_key_data['id'], '/api/v1/summary', 'POST',
+                          data, {"error": error_msg}, 400,
+                          int((datetime.now() - start_time).total_seconds() * 1000),
+                          error_msg)
+            return jsonify({'error': error_msg}), 400
+        
+        # Validação do prompt
+        prompt = data.get('prompt', '').strip()
+        if not prompt:
+            error_msg = "Campo 'prompt' não pode estar vazio"
+            log_api_request(api_key_data['id'], '/api/v1/summary', 'POST',
+                          data, {"error": error_msg}, 400,
+                          int((datetime.now() - start_time).total_seconds() * 1000),
+                          error_msg)
+            return jsonify({'error': error_msg}), 400
+        
+        # Combina todos os textos em um único conteúdo
+        combined_text = "\n\n".join([f"--- Texto {i+1} ---\n{text}" for i, text in enumerate(textos)])
+        
+        # Cria metadata para rastreabilidade
+        metadata = {
+            'api_version': 'v1',
+            'api_key_id': api_key_data['id'],
+            'api_key_name': api_key_data['name'],
+            'usuario': usuario,
+            'paciente': paciente,
+            'source': 'external_api'
+        }
+        
+        # Adiciona registro na tabela de requisições
+        conn = get_db_connection()
+        cur = conn.cursor()
+        
+        cur.execute("""
+            INSERT INTO requests 
+            (prompt, text_content, metadata, status, created_at, updated_at)
+            VALUES (%s, %s, %s, 'processing', NOW(), NOW())
+            RETURNING id
+        """, (
+            prompt,
+            combined_text,
+            json.dumps(metadata)
+        ))
+        
+        request_id = cur.fetchone()['id']
+        conn.commit()
+        
+        # Log de início de processamento
+        add_log(f"API V1 - Iniciando processamento da requisição {request_id} para API Key {api_key_data['name']}", "INFO")
+        
+        # Processa com OpenAI (síncrono para API externa)
+        try:
+            cur.execute("""
+                UPDATE requests 
+                SET processing_started_at = NOW()
+                WHERE id = %s
+            """, (request_id,))
+            conn.commit()
+            
+            # Chama OpenAI
+            completion = openai_client.chat.completions.create(
+                model="gpt-4o",
+                messages=[
+                    {"role": "system", "content": "Você é um assistente médico especializado em análise e resumo de documentos médicos. Seja preciso, objetivo e mantenha informações clinicamente relevantes."},
+                    {"role": "user", "content": f"{prompt}\n\nTextos para análise:\n{combined_text}"}
+                ],
+                temperature=0.7,
+                max_tokens=4000
+            )
+            
+            resposta = completion.choices[0].message.content
+            
+            # Atualiza requisição com resposta
+            cur.execute("""
+                UPDATE requests 
+                SET openai_response = %s,
+                    status = 'completed',
+                    processing_completed_at = NOW(),
+                    updated_at = NOW()
+                WHERE id = %s
+            """, (resposta, request_id))
+            conn.commit()
+            
+            # Prepara resposta
+            response_data = {
+                'usuario': usuario,
+                'paciente': paciente,
+                'texto_resumido': resposta,
+                'request_id': request_id,
+                'processado_em': datetime.now().isoformat()
+            }
+            
+            # Log de sucesso
+            processing_time_ms = int((datetime.now() - start_time).total_seconds() * 1000)
+            add_log(f"API V1 - Requisição {request_id} processada com sucesso em {processing_time_ms}ms", "INFO")
+            
+            # Registra na auditoria
+            log_api_request(api_key_data['id'], '/api/v1/summary', 'POST',
+                          data, response_data, 200,
+                          processing_time_ms,
+                          None, request_id)
+            
+            cur.close()
+            conn.close()
+            
+            return jsonify(response_data), 200
+            
+        except Exception as e:
+            error_msg = f"Erro ao processar com OpenAI: {str(e)}"
+            add_log(f"API V1 - Erro na requisição {request_id}: {error_msg}", "ERROR")
+            
+            # Atualiza status de erro
+            cur.execute("""
+                UPDATE requests 
+                SET status = 'error',
+                    error_message = %s,
+                    updated_at = NOW()
+                WHERE id = %s
+            """, (error_msg, request_id))
+            conn.commit()
+            
+            cur.close()
+            conn.close()
+            
+            # Registra erro na auditoria
+            processing_time_ms = int((datetime.now() - start_time).total_seconds() * 1000)
+            log_api_request(api_key_data['id'], '/api/v1/summary', 'POST',
+                          data, {"error": error_msg}, 500,
+                          processing_time_ms,
+                          error_msg, request_id)
+            
+            return jsonify({'error': 'Erro ao processar resumo. Tente novamente mais tarde.'}), 500
+            
+    except Exception as e:
+        error_msg = f"Erro inesperado: {str(e)}"
+        add_log(f"API V1 - Erro crítico: {error_msg}", "ERROR")
+        
+        # Registra erro na auditoria
+        processing_time_ms = int((datetime.now() - start_time).total_seconds() * 1000)
+        log_api_request(api_key_data['id'], '/api/v1/summary', 'POST',
+                      request.get_json(), {"error": error_msg}, 500,
+                      processing_time_ms,
+                      error_msg)
+        
+        return jsonify({'error': 'Erro interno do servidor'}), 500
+
+@app.route('/api/v1/status/<int:request_id>', methods=['GET'])
+@require_api_key
+def api_v1_status(request_id):
+    """Consulta status de uma requisição específica da API V1"""
+    api_key_data = request.api_key_data
+    
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        
+        # Verifica se a requisição pertence a esta API Key
+        cur.execute("""
+            SELECT * FROM requests 
+            WHERE id = %s 
+            AND metadata->>'api_key_id' = %s::text
+        """, (request_id, api_key_data['id']))
+        
+        request_data = cur.fetchone()
+        
+        cur.close()
+        conn.close()
+        
+        if not request_data:
+            return jsonify({'error': 'Requisição não encontrada ou não autorizada'}), 404
+        
+        # Retorna dados resumidos
+        return jsonify({
+            'request_id': request_data['id'],
+            'status': request_data['status'],
+            'created_at': request_data['created_at'].isoformat() if request_data['created_at'] else None,
+            'completed_at': request_data['processing_completed_at'].isoformat() if request_data['processing_completed_at'] else None,
+            'error': request_data['error_message']
         }), 200
         
     except Exception as e:
