@@ -1,0 +1,56 @@
+Vou explicar a estrutura completa da integração com o Docklink AI Hub:
+
+Estrutura da Integração AI Summary
+1. Endpoint da API
+URL: https://docklinkai.replit.app/api/v1/summary
+Método: POST
+Autenticação: Bearer Token (DOCKLINK_AI_API_KEY)
+
+2. Estrutura da Request
+{
+  "usuario": {
+    "id": "5c6ca6c7-4870-452b-a7f4-83d203d8793a",
+    "nome": "Nome do Profissional"
+  },
+  "paciente": {
+    "id": "3d6bfbb6-6d05-4d3c-840d-322f791bc46f",
+    "nome": "Nome do Paciente",
+    "cpf": "12345678900"
+  },
+  "textos": [
+    "=== Atendimento 26/11/2025 ===\nQueixa Principal: ...\nHDA: ...\nExame Físico: ...",
+    "=== Exame Hemograma - 25/11/2025 ===\nResultados..."
+  ],
+  "prompt": "Sou um prontuário eletrônico que precisa resumir essas informações médicas de maneira objetiva, por favor retorne apenas o resumo, sem nenhum outro tipo de introdução ou comentário final.",
+  "config": {
+    "modelo": "gpt-4o",
+    "formato": "markdown",
+    "idioma": "pt-BR"
+  },
+  "api_key": "DOCKLINK_AI_API_KEY"
+}
+
+3. Prompts Utilizados
+Resumo Objetivo: "Sou um prontuário eletrônico que precisa resumir essas informações médicas de maneira objetiva, por favor retorne apenas o resumo, sem nenhum outro tipo de introdução ou comentário final."
+Resumo Detalhado: "Sou um prontuário eletrônico que precisa resumir essas informações médicas de maneira detalhada, por favor retorne apenas o resumo, sem nenhum outro tipo de introdução ou comentário final."
+4. Resposta Esperada
+{
+  "success": true,
+  "request_id": "uuid-do-request",
+  "resumo": "Texto do resumo gerado...",
+  "timestamp": "2025-11-26T18:00:00Z",
+  "tokens_utilizados": 150,
+  "tempo_processamento": 2.5
+}
+
+Problema Atual (pelos logs)
+Os logs mostram:
+
+No medical records found for professional objective summary
+No medical records found for professional detailed summary
+
+Isso significa que a chamada ao Docklink AI nunca é feita porque:
+
+O sistema busca encontros/exames filtrados por createdBy = userId
+Se não encontrar nenhum registro, retorna sem chamar a API
+O paciente testado (3d6bfbb6-6d05-4d3c-840d-322f791bc46f) não tem encontros criados pelo usuário logado (5c6ca6c7-4870-452b-a7f4-83d203d8793a)
