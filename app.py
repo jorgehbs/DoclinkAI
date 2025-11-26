@@ -1487,5 +1487,43 @@ def handle_subscribe(data):
     request_id = data.get('request_id')
     print(f'Cliente inscrito para atualizações da requisição {request_id}')
 
+def ensure_api_keys():
+    """Garante que as API Keys padrão existam no banco de dados"""
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        
+        default_keys = [
+            {
+                'name': 'DocLink External API',
+                'key_hash': 'ca0ac212df1b4eb4eb323480afca6e9e6e8b6c2266e10c034f754fcd25f5438b',
+                'key_prefix': 'HWIjox',
+                'rate_limit_per_minute': 100,
+                'rate_limit_per_day': 10000
+            }
+        ]
+        
+        for key_data in default_keys:
+            # Verifica se a key já existe pelo hash
+            cur.execute("SELECT id FROM api_keys WHERE key_hash = %s", (key_data['key_hash'],))
+            existing = cur.fetchone()
+            
+            if not existing:
+                cur.execute("""
+                    INSERT INTO api_keys (name, key_hash, key_prefix, is_active, rate_limit_per_minute, rate_limit_per_day, request_count, daily_request_count, daily_reset_at, created_at)
+                    VALUES (%s, %s, %s, TRUE, %s, %s, 0, 0, CURRENT_DATE, NOW())
+                """, (key_data['name'], key_data['key_hash'], key_data['key_prefix'], key_data['rate_limit_per_minute'], key_data['rate_limit_per_day']))
+                print(f"[INFO] API Key '{key_data['name']}' criada automaticamente")
+            else:
+                print(f"[INFO] API Key '{key_data['name']}' já existe")
+        
+        conn.commit()
+        cur.close()
+        conn.close()
+        
+    except Exception as e:
+        print(f"[ERROR] Erro ao garantir API Keys: {str(e)}")
+
 if __name__ == '__main__':
+    ensure_api_keys()
     socketio.run(app, host='0.0.0.0', port=5000, debug=False, allow_unsafe_werkzeug=True)
