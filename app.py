@@ -773,38 +773,65 @@ def process_queue():
                     # Chama OpenAI API
                     # the newest OpenAI model is "gpt-5" which was released August 7, 2025.
                     # do not change this unless explicitly requested by the user
+                    req_id = request_data['id']
+                    add_log(f"[REQ-{req_id}] Enviando para OpenAI GPT-4o...", "INFO")
+                    openai_start = datetime.now()
+                    
                     response = openai_client.chat.completions.create(
                         model="gpt-4o",
                         messages=messages
                     )
                     
+                    openai_duration = (datetime.now() - openai_start).total_seconds()
                     openai_response = response.choices[0].message.content
+                    tokens_used = getattr(response.usage, 'total_tokens', 'N/A') if hasattr(response, 'usage') else 'N/A'
+                    add_log(f"[REQ-{req_id}] OpenAI respondeu em {openai_duration:.2f}s | Tokens: {tokens_used} | Resposta: {len(openai_response)} chars", "INFO")
                     
                     # Atualiza com sucesso
-                    cur.execute("""
-                        UPDATE requests 
-                        SET status = 'completed',
-                            openai_response = %s,
-                            processing_completed_at = %s,
-                            updated_at = %s
-                        WHERE id = %s
-                    """, (openai_response, datetime.now(), datetime.now(), request_data['id']))
-                    conn.commit()
+                    add_log(f"[REQ-{req_id}] Atualizando status no banco para 'completed'...", "INFO")
+                    try:
+                        cur.execute("""
+                            UPDATE requests 
+                            SET status = 'completed',
+                                openai_response = %s,
+                                processing_completed_at = %s,
+                                updated_at = %s
+                            WHERE id = %s
+                        """, (openai_response, datetime.now(), datetime.now(), req_id))
+                        conn.commit()
+                        add_log(f"[REQ-{req_id}] Status atualizado no banco com sucesso", "INFO")
+                    except Exception as db_error:
+                        add_log(f"[REQ-{req_id}] ERRO ao atualizar banco: {str(db_error)}", "ERROR")
+                        raise db_error
                     
                     # Emite evento WebSocket: requisição completada
-                    socketio.emit('request_update', {
-                        'request_id': request_data['id'],
-                        'status': 'completed',
-                        'response': openai_response,
-                        'timestamp': datetime.now().isoformat(),
-                        'metadata': request_data.get('metadata')
-                    })
+                    add_log(f"[REQ-{req_id}] Emitindo evento WebSocket 'request_update'...", "INFO")
+                    try:
+                        socketio.emit('request_update', {
+                            'request_id': req_id,
+                            'status': 'completed',
+                            'response': openai_response,
+                            'timestamp': datetime.now().isoformat(),
+                            'metadata': request_data.get('metadata')
+                        })
+                        add_log(f"[REQ-{req_id}] WebSocket emitido com sucesso", "INFO")
+                    except Exception as ws_error:
+                        add_log(f"[REQ-{req_id}] ERRO ao emitir WebSocket: {str(ws_error)}", "ERROR")
                     
                     # Envia callback se houver URL
                     if request_data['docklinkapp_callback_url']:
-                        send_callback(request_data['id'], request_data['docklinkapp_callback_url'], openai_response)
+                        add_log(f"[REQ-{req_id}] Iniciando envio de callback para: {request_data['docklinkapp_callback_url']}", "INFO")
+                        send_callback(req_id, request_data['docklinkapp_callback_url'], openai_response)
+                    else:
+                        add_log(f"[REQ-{req_id}] Nenhum callback_url definido, finalizando", "INFO")
                     
                 except Exception as e:
+                    import traceback
+                    error_traceback = traceback.format_exc()
+                    req_id_err = request_data.get('id', 'UNKNOWN')
+                    add_log(f"[REQ-{req_id_err}] ERRO NO PROCESSAMENTO: {type(e).__name__}: {str(e)}", "ERROR")
+                    add_log(f"[REQ-{req_id_err}] TRACEBACK COMPLETO:\n{error_traceback}", "ERROR")
+                    
                     # Atualiza com erro
                     cur.execute("""
                         UPDATE requests 
@@ -813,17 +840,22 @@ def process_queue():
                             processing_completed_at = %s,
                             updated_at = %s
                         WHERE id = %s
-                    """, (str(e), datetime.now(), datetime.now(), request_data['id']))
+                    """, (f"{type(e).__name__}: {str(e)}", datetime.now(), datetime.now(), request_data['id']))
                     conn.commit()
+                    add_log(f"[REQ-{req_id_err}] Status de erro salvo no banco", "INFO")
                     
                     # Emite evento WebSocket: requisição com erro
-                    socketio.emit('request_update', {
-                        'request_id': request_data['id'],
-                        'status': 'error',
-                        'error_message': str(e),
-                        'timestamp': datetime.now().isoformat(),
-                        'metadata': request_data.get('metadata')
-                    })
+                    try:
+                        socketio.emit('request_update', {
+                            'request_id': request_data['id'],
+                            'status': 'error',
+                            'error_message': str(e),
+                            'timestamp': datetime.now().isoformat(),
+                            'metadata': request_data.get('metadata')
+                        })
+                        add_log(f"[REQ-{req_id_err}] WebSocket de erro emitido", "INFO")
+                    except Exception as ws_err:
+                        add_log(f"[REQ-{req_id_err}] Falha ao emitir WebSocket de erro: {ws_err}", "ERROR")
             
             cur.close()
             conn.close()
@@ -870,6 +902,10 @@ def send_callback(request_id, callback_url, response_text):
     """Envia callback para o Docklinkapp com validação e tratamento de erros"""
     import requests as http_requests
     
+    add_log(f"[REQ-{request_id}] CALLBACK: Iniciando processo de envio", "INFO")
+    add_log(f"[REQ-{request_id}] CALLBACK: URL destino: {callback_url}", "INFO")
+    add_log(f"[REQ-{request_id}] CALLBACK: Tamanho da resposta: {len(response_text)} chars", "INFO")
+    
     conn = get_db_connection()
     cur = conn.cursor()
     
@@ -877,6 +913,7 @@ def send_callback(request_id, callback_url, response_text):
         # Valida URL para prevenir SSRF
         if not validate_callback_url(callback_url):
             error_msg = "URL de callback inválida ou insegura (apenas HTTPS para domínios públicos)"
+            add_log(f"[REQ-{request_id}] CALLBACK ERRO: {error_msg}", "ERROR")
             cur.execute("""
                 UPDATE requests 
                 SET callback_error_message = %s,
@@ -886,7 +923,6 @@ def send_callback(request_id, callback_url, response_text):
                 WHERE id = %s
             """, (error_msg, datetime.now(), datetime.now(), request_id))
             conn.commit()
-            print(f"Callback bloqueado para request {request_id}: {error_msg}")
             return
         
         # Busca metadata do banco
@@ -904,12 +940,19 @@ def send_callback(request_id, callback_url, response_text):
         # Adiciona metadata se existir
         if metadata:
             payload["metadata"] = metadata
+            add_log(f"[REQ-{request_id}] CALLBACK: Metadata incluída: medicoId={metadata.get('medicoId', 'N/A')}", "INFO")
+        
+        add_log(f"[REQ-{request_id}] CALLBACK: Enviando POST com timeout=10s...", "INFO")
+        callback_start = datetime.now()
         
         http_response = http_requests.post(
             callback_url,
             json=payload,
             timeout=10
         )
+        
+        callback_duration = (datetime.now() - callback_start).total_seconds()
+        add_log(f"[REQ-{request_id}] CALLBACK: Resposta recebida em {callback_duration:.2f}s | Status: {http_response.status_code}", "INFO")
         
         # Verifica se o callback foi bem-sucedido (2xx)
         if 200 <= http_response.status_code < 300:
@@ -921,7 +964,9 @@ def send_callback(request_id, callback_url, response_text):
                     updated_at = %s
                 WHERE id = %s
             """, (datetime.now(), datetime.now(), request_id))
-            print(f"Callback enviado com sucesso para request {request_id}: {http_response.status_code}")
+            add_log(f"[REQ-{request_id}] CALLBACK SUCESSO: Entregue com sucesso (HTTP {http_response.status_code})", "INFO")
+            response_body = http_response.text[:200] if http_response.text else "(vazio)"
+            add_log(f"[REQ-{request_id}] CALLBACK: Resposta do servidor: {response_body}", "INFO")
         else:
             # Callback falhou - armazena erro
             error_msg = f"HTTP {http_response.status_code}: {http_response.text[:200]}"
@@ -933,13 +978,14 @@ def send_callback(request_id, callback_url, response_text):
                     updated_at = %s
                 WHERE id = %s
             """, (error_msg, datetime.now(), datetime.now(), request_id))
-            print(f"Callback falhou para request {request_id}: {error_msg}")
+            add_log(f"[REQ-{request_id}] CALLBACK FALHOU: {error_msg}", "ERROR")
         
         conn.commit()
+        add_log(f"[REQ-{request_id}] CALLBACK: Banco atualizado, processo finalizado", "INFO")
         
-    except Exception as e:
-        # Erro na tentativa de callback - armazena erro
-        error_msg = str(e)[:500]
+    except http_requests.exceptions.Timeout as e:
+        error_msg = f"TIMEOUT após 10s: {str(e)}"
+        add_log(f"[REQ-{request_id}] CALLBACK ERRO: {error_msg}", "ERROR")
         cur.execute("""
             UPDATE requests 
             SET callback_error_message = %s,
@@ -949,7 +995,33 @@ def send_callback(request_id, callback_url, response_text):
             WHERE id = %s
         """, (error_msg, datetime.now(), datetime.now(), request_id))
         conn.commit()
-        print(f"Erro ao enviar callback para request {request_id}: {e}")
+        
+    except http_requests.exceptions.ConnectionError as e:
+        error_msg = f"ERRO DE CONEXÃO: {str(e)[:300]}"
+        add_log(f"[REQ-{request_id}] CALLBACK ERRO: {error_msg}", "ERROR")
+        cur.execute("""
+            UPDATE requests 
+            SET callback_error_message = %s,
+                callback_attempts = callback_attempts + 1,
+                last_callback_attempt = %s,
+                updated_at = %s
+            WHERE id = %s
+        """, (error_msg, datetime.now(), datetime.now(), request_id))
+        conn.commit()
+        
+    except Exception as e:
+        # Erro na tentativa de callback - armazena erro
+        error_msg = f"ERRO INESPERADO: {type(e).__name__}: {str(e)[:300]}"
+        add_log(f"[REQ-{request_id}] CALLBACK ERRO: {error_msg}", "ERROR")
+        cur.execute("""
+            UPDATE requests 
+            SET callback_error_message = %s,
+                callback_attempts = callback_attempts + 1,
+                last_callback_attempt = %s,
+                updated_at = %s
+            WHERE id = %s
+        """, (error_msg, datetime.now(), datetime.now(), request_id))
+        conn.commit()
     
     finally:
         cur.close()

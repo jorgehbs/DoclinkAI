@@ -34,22 +34,6 @@ outputType = "webview"
 localPort = 5000
 externalPort = 80
 
-[[ports]]
-localPort = 33417
-externalPort = 3002
-
-[[ports]]
-localPort = 34359
-externalPort = 3000
-
-[[ports]]
-localPort = 39183
-externalPort = 3001
-
-[[ports]]
-localPort = 45971
-externalPort = 3003
-
 [deployment]
 deploymentTarget = "autoscale"
 run = ["python", "app.py"]
