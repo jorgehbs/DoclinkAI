@@ -1543,6 +1543,162 @@ def api_v1_status(request_id):
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+@app.route('/api/v1/transcribe', methods=['POST'])
+@require_api_key
+def api_v1_transcribe():
+    """
+    Endpoint para transcrição de áudio via API externa
+    
+    Recebe URLs de áudio e retorna a transcrição usando Whisper API.
+    Não faz resumo/análise com GPT - apenas transcrição.
+    
+    Payload esperado:
+    {
+        "audio_urls": ["https://exemplo.com/audio1.mp3", "https://exemplo.com/audio2.wav"]
+    }
+    
+    Resposta:
+    {
+        "success": true,
+        "transcriptions": [
+            {"url": "...", "text": "texto transcrito..."},
+            ...
+        ],
+        "total_files": 2
+    }
+    """
+    api_key_data = request.api_key_data
+    start_time = datetime.now()
+    
+    add_log(f"API V1 Transcribe - Requisição recebida de API Key: {api_key_data['name']}", "INFO")
+    
+    try:
+        data = request.get_json()
+        
+        if not data:
+            error_msg = "Corpo da requisição vazio ou JSON inválido"
+            log_api_request(api_key_data['id'], '/api/v1/transcribe', 'POST', 
+                          None, {"error": error_msg}, 400,
+                          int((datetime.now() - start_time).total_seconds() * 1000),
+                          error_msg)
+            return jsonify({'success': False, 'error': error_msg}), 400
+        
+        audio_urls = data.get('audio_urls', [])
+        
+        if not audio_urls:
+            error_msg = "Campo 'audio_urls' é obrigatório e deve conter pelo menos uma URL"
+            log_api_request(api_key_data['id'], '/api/v1/transcribe', 'POST',
+                          data, {"error": error_msg}, 400,
+                          int((datetime.now() - start_time).total_seconds() * 1000),
+                          error_msg)
+            return jsonify({'success': False, 'error': error_msg}), 400
+        
+        if not isinstance(audio_urls, list):
+            error_msg = "Campo 'audio_urls' deve ser uma lista de URLs"
+            log_api_request(api_key_data['id'], '/api/v1/transcribe', 'POST',
+                          data, {"error": error_msg}, 400,
+                          int((datetime.now() - start_time).total_seconds() * 1000),
+                          error_msg)
+            return jsonify({'success': False, 'error': error_msg}), 400
+        
+        if len(audio_urls) > 10:
+            error_msg = "Máximo de 10 arquivos de áudio por requisição"
+            log_api_request(api_key_data['id'], '/api/v1/transcribe', 'POST',
+                          data, {"error": error_msg}, 400,
+                          int((datetime.now() - start_time).total_seconds() * 1000),
+                          error_msg)
+            return jsonify({'success': False, 'error': error_msg}), 400
+        
+        # Valida todas as URLs antes de processar
+        invalid_urls = []
+        for url in audio_urls:
+            is_valid, message = validate_audio_url(url)
+            if not is_valid:
+                invalid_urls.append({'url': url, 'error': message})
+        
+        if invalid_urls:
+            error_msg = f"{len(invalid_urls)} URL(s) de áudio inválida(s)"
+            log_api_request(api_key_data['id'], '/api/v1/transcribe', 'POST',
+                          data, {"error": error_msg, "invalid_urls": invalid_urls}, 400,
+                          int((datetime.now() - start_time).total_seconds() * 1000),
+                          error_msg)
+            return jsonify({
+                'success': False, 
+                'error': error_msg,
+                'invalid_urls': invalid_urls
+            }), 400
+        
+        # Processa cada áudio
+        transcriptions = []
+        errors = []
+        
+        for url in audio_urls:
+            try:
+                add_log(f"API V1 Transcribe - Processando áudio: {url[:100]}...", "INFO")
+                
+                # Usa a função existente de transcrição
+                transcribed_text = transcribe_audio_from_url(url)
+                
+                transcriptions.append({
+                    'url': url,
+                    'text': transcribed_text,
+                    'success': True
+                })
+                
+                add_log(f"API V1 Transcribe - Áudio transcrito com sucesso: {len(transcribed_text)} caracteres", "INFO")
+                
+            except Exception as audio_error:
+                error_detail = str(audio_error)
+                add_log(f"API V1 Transcribe - Erro ao transcrever áudio {url}: {error_detail}", "ERROR")
+                
+                transcriptions.append({
+                    'url': url,
+                    'text': None,
+                    'success': False,
+                    'error': error_detail
+                })
+                errors.append({'url': url, 'error': error_detail})
+        
+        # Monta resposta
+        processing_time_ms = int((datetime.now() - start_time).total_seconds() * 1000)
+        
+        response_data = {
+            'success': len(errors) == 0,
+            'transcriptions': transcriptions,
+            'total_files': len(audio_urls),
+            'successful': len(audio_urls) - len(errors),
+            'failed': len(errors),
+            'processing_time_ms': processing_time_ms
+        }
+        
+        if errors:
+            response_data['errors'] = errors
+        
+        # Registra na auditoria
+        log_api_request(api_key_data['id'], '/api/v1/transcribe', 'POST',
+                      data, response_data, 200 if len(errors) == 0 else 207,
+                      processing_time_ms,
+                      None if len(errors) == 0 else f"{len(errors)} áudios falharam")
+        
+        add_log(f"API V1 Transcribe - Concluído em {processing_time_ms}ms: {len(audio_urls) - len(errors)}/{len(audio_urls)} sucesso", "INFO")
+        
+        # Retorna 207 Multi-Status se houve erros parciais
+        status_code = 200 if len(errors) == 0 else 207
+        return jsonify(response_data), status_code
+        
+    except Exception as e:
+        error_msg = f"Erro inesperado: {str(e)}"
+        add_log(f"API V1 Transcribe - Erro crítico: {error_msg}", "ERROR")
+        
+        processing_time_ms = int((datetime.now() - start_time).total_seconds() * 1000)
+        log_api_request(api_key_data['id'], '/api/v1/transcribe', 'POST',
+                      request.get_json(), {"error": error_msg}, 500,
+                      processing_time_ms,
+                      error_msg)
+        
+        return jsonify({'success': False, 'error': 'Erro interno do servidor'}), 500
+
+
 @socketio.on('connect')
 def handle_connect():
     """Handler de conexão WebSocket"""

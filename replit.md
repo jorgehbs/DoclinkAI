@@ -23,7 +23,10 @@ Key features include:
 - **AI Integration:** Processed content is analyzed by `OpenAI API` (GPT-4o and Whisper).
 - **Real-time Communication:** `WebSocket API` provides instant status updates (`request_update` events for processing, completion, or errors) back to clients like Docklinkapp, eliminating the need for polling.
 - **Callback Mechanism:** Automatically sends AI-generated responses back to the specified `callback_url`.
-- **External API (V1):** An authenticated API endpoint `/api/v1/summary` allows third-party integration for text summarization, secured with API keys and configurable rate limiting.
+- **External API (V1):** Authenticated API endpoints for third-party integration, secured with API keys and configurable rate limiting:
+    - `/api/v1/summary` - Text summarization with AI analysis
+    - `/api/v1/transcribe` - Audio transcription only (Whisper API, no AI analysis)
+    - `/api/v1/status/<id>` - Check request status
 - **Security:** Includes URL validation, SSRF protection, and size limits for uploaded files (50MB per file, 25MB per audio).
 - **Multi-tenancy:** Supports `medicoId` in metadata for routing and data isolation.
 
