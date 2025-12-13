@@ -1728,6 +1728,13 @@ def ensure_api_keys():
                 'key_prefix': 'HWIjox',
                 'rate_limit_per_minute': 100,
                 'rate_limit_per_day': 10000
+            },
+            {
+                'name': 'Transcription API',
+                'key_hash': 'fe6c77a80b1f1a0cc072805614846247eb1a75ffe918cd4efdf8dc1677e2f53d',
+                'key_prefix': 'hub_9Ctpvy',
+                'rate_limit_per_minute': 50,
+                'rate_limit_per_day': 5000
             }
         ]
         
