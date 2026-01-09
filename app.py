@@ -46,6 +46,63 @@ MAX_LOGS = 200
 rate_limit_cache = defaultdict(lambda: {'minute': {'count': 0, 'reset_at': datetime.now()}, 
                                         'day': {'count': 0, 'reset_at': date.today()}})
 
+# Métricas de polling em memória
+polling_stats = {
+    'current_hour': datetime.now().replace(minute=0, second=0, microsecond=0),
+    'cycle_count': 0,
+    'idle_cycles': 0,
+    'processing_cycles': 0,
+    'total_processing_time_ms': 0
+}
+
+def log_request_metric(endpoint, method, ip_address, user_agent, status_code, response_time_ms, request_size=0, metadata=None):
+    """Registra métrica de requisição HTTP no banco"""
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("""
+            INSERT INTO request_metrics 
+            (endpoint, method, ip_address, user_agent, response_status, response_time_ms, request_size_bytes, metadata)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """, (endpoint, method, ip_address, user_agent, status_code, response_time_ms, request_size, json.dumps(metadata) if metadata else None))
+        conn.commit()
+        cur.close()
+        conn.close()
+    except Exception as e:
+        print(f"[METRICS] Erro ao salvar métrica: {e}")
+
+def log_processing_metric(request_id, stage, duration_ms, details=None):
+    """Registra métrica de etapa de processamento"""
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("""
+            INSERT INTO processing_metrics (request_id, stage, duration_ms, details)
+            VALUES (%s, %s, %s, %s)
+        """, (request_id, stage, duration_ms, json.dumps(details) if details else None))
+        conn.commit()
+        cur.close()
+        conn.close()
+    except Exception as e:
+        print(f"[METRICS] Erro ao salvar métrica de processamento: {e}")
+
+def save_polling_stats():
+    """Salva estatísticas de polling no banco"""
+    global polling_stats
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("""
+            INSERT INTO polling_metrics (hour_bucket, cycle_count, idle_cycles, processing_cycles, total_processing_time_ms)
+            VALUES (%s, %s, %s, %s, %s)
+        """, (polling_stats['current_hour'], polling_stats['cycle_count'], polling_stats['idle_cycles'], 
+              polling_stats['processing_cycles'], polling_stats['total_processing_time_ms']))
+        conn.commit()
+        cur.close()
+        conn.close()
+    except Exception as e:
+        print(f"[METRICS] Erro ao salvar estatísticas de polling: {e}")
+
 def add_log(message, level="INFO"):
     """Adiciona log ao sistema de logging em memória"""
     log_entry = {
@@ -661,7 +718,27 @@ def process_multiple_audios_from_urls(audio_urls):
 
 def process_queue():
     """Thread que processa a fila de requisições pendentes"""
+    global polling_stats
+    
     while True:
+        cycle_start = time.time()
+        
+        # Verifica se mudou a hora para salvar estatísticas
+        current_hour = datetime.now().replace(minute=0, second=0, microsecond=0)
+        if current_hour != polling_stats['current_hour']:
+            # Salva estatísticas da hora anterior
+            save_polling_stats()
+            # Reseta para nova hora
+            polling_stats = {
+                'current_hour': current_hour,
+                'cycle_count': 0,
+                'idle_cycles': 0,
+                'processing_cycles': 0,
+                'total_processing_time_ms': 0
+            }
+        
+        polling_stats['cycle_count'] += 1
+        
         try:
             conn = get_db_connection()
             cur = conn.cursor()
@@ -686,6 +763,7 @@ def process_queue():
             conn.commit()
             
             if request_data:
+                polling_stats['processing_cycles'] += 1
                 # Emite evento WebSocket: requisição iniciando processamento
                 socketio.emit('request_update', {
                     'request_id': request_data['id'],
@@ -857,11 +935,19 @@ def process_queue():
                     except Exception as ws_err:
                         add_log(f"[REQ-{req_id_err}] Falha ao emitir WebSocket de erro: {ws_err}", "ERROR")
             
+            else:
+                # Nenhuma requisição pendente - ciclo idle
+                polling_stats['idle_cycles'] += 1
+            
             cur.close()
             conn.close()
             
         except Exception as e:
             print(f"Erro no processamento da fila: {e}")
+        
+        # Registra tempo do ciclo
+        cycle_time_ms = int((time.time() - cycle_start) * 1000)
+        polling_stats['total_processing_time_ms'] += cycle_time_ms
         
         # Aguarda 2 segundos antes de verificar novamente
         time.sleep(2)
@@ -1030,6 +1116,45 @@ def send_callback(request_id, callback_url, response_text):
 # Inicia thread de processamento
 processing_thread = threading.Thread(target=process_queue, daemon=True)
 processing_thread.start()
+
+# Middleware para registrar métricas de todas as requisições
+@app.before_request
+def before_request_metrics():
+    """Registra início da requisição para medir tempo"""
+    request.start_time = time.time()
+
+@app.after_request
+def after_request_metrics(response):
+    """Registra métricas após cada requisição"""
+    try:
+        # Ignora endpoints de métricas e estáticos para não criar loop
+        if request.path.startswith('/static') or request.path == '/api/metrics':
+            return response
+        
+        response_time_ms = int((time.time() - getattr(request, 'start_time', time.time())) * 1000)
+        ip_address = request.headers.get('X-Forwarded-For', request.remote_addr)
+        if ip_address and ',' in ip_address:
+            ip_address = ip_address.split(',')[0].strip()
+        
+        user_agent = request.headers.get('User-Agent', 'Unknown')[:500]
+        request_size = request.content_length or 0
+        
+        # Log assíncrono para não atrasar resposta
+        threading.Thread(target=log_request_metric, args=(
+            request.path, 
+            request.method, 
+            ip_address, 
+            user_agent, 
+            response.status_code, 
+            response_time_ms,
+            request_size,
+            {'referrer': request.headers.get('Referer', '')}
+        ), daemon=True).start()
+        
+    except Exception as e:
+        print(f"[METRICS] Erro no middleware: {e}")
+    
+    return response
 
 @app.route('/')
 def dashboard():
@@ -1274,6 +1399,159 @@ def get_logs():
         
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+@app.route('/api/metrics', methods=['GET'])
+def get_metrics():
+    """
+    Retorna métricas detalhadas de consumo e uso do sistema
+    
+    Parâmetros:
+    - hours: Número de horas para análise (default: 24)
+    
+    URL: /api/metrics?hours=24
+    """
+    try:
+        hours = request.args.get('hours', 24, type=int)
+        hours = min(hours, 720)  # Máximo 30 dias
+        
+        conn = get_db_connection()
+        cur = conn.cursor()
+        
+        # 1. Requisições por endpoint (últimas N horas)
+        cur.execute("""
+            SELECT 
+                endpoint,
+                method,
+                COUNT(*) as total_requests,
+                AVG(response_time_ms)::int as avg_response_time_ms,
+                SUM(response_time_ms) as total_time_ms
+            FROM request_metrics 
+            WHERE timestamp > NOW() - INTERVAL '%s hours'
+            GROUP BY endpoint, method
+            ORDER BY total_requests DESC
+            LIMIT 50
+        """, (hours,))
+        requests_by_endpoint = [dict(row) for row in cur.fetchall()]
+        
+        # 2. IPs que mais acessam
+        cur.execute("""
+            SELECT 
+                ip_address,
+                COUNT(*) as total_requests,
+                COUNT(DISTINCT endpoint) as unique_endpoints,
+                MAX(timestamp) as last_access
+            FROM request_metrics 
+            WHERE timestamp > NOW() - INTERVAL '%s hours'
+            GROUP BY ip_address
+            ORDER BY total_requests DESC
+            LIMIT 20
+        """, (hours,))
+        top_ips = [dict(row) for row in cur.fetchall()]
+        
+        # 3. User-agents (identifica bots)
+        cur.execute("""
+            SELECT 
+                LEFT(user_agent, 100) as user_agent,
+                COUNT(*) as total_requests
+            FROM request_metrics 
+            WHERE timestamp > NOW() - INTERVAL '%s hours'
+            GROUP BY LEFT(user_agent, 100)
+            ORDER BY total_requests DESC
+            LIMIT 15
+        """, (hours,))
+        user_agents = [dict(row) for row in cur.fetchall()]
+        
+        # 4. Requisições por hora
+        cur.execute("""
+            SELECT 
+                date_trunc('hour', timestamp) as hour,
+                COUNT(*) as requests
+            FROM request_metrics 
+            WHERE timestamp > NOW() - INTERVAL '%s hours'
+            GROUP BY date_trunc('hour', timestamp)
+            ORDER BY hour DESC
+            LIMIT 48
+        """, (hours,))
+        requests_by_hour = [{'hour': row['hour'].isoformat() if row['hour'] else None, 'requests': row['requests']} for row in cur.fetchall()]
+        
+        # 5. Estatísticas de processamento
+        cur.execute("""
+            SELECT 
+                stage,
+                COUNT(*) as total,
+                AVG(duration_ms)::int as avg_duration_ms,
+                MAX(duration_ms) as max_duration_ms,
+                SUM(duration_ms) as total_time_ms
+            FROM processing_metrics 
+            WHERE timestamp > NOW() - INTERVAL '%s hours'
+            GROUP BY stage
+            ORDER BY total_time_ms DESC
+        """, (hours,))
+        processing_stats = [dict(row) for row in cur.fetchall()]
+        
+        # 6. Estatísticas de polling
+        cur.execute("""
+            SELECT 
+                SUM(cycle_count) as total_cycles,
+                SUM(idle_cycles) as idle_cycles,
+                SUM(processing_cycles) as processing_cycles,
+                SUM(total_processing_time_ms) as total_processing_time_ms
+            FROM polling_metrics 
+            WHERE timestamp > NOW() - INTERVAL '%s hours'
+        """, (hours,))
+        polling = dict(cur.fetchone() or {})
+        
+        # 7. Totais gerais
+        cur.execute("""
+            SELECT 
+                COUNT(*) as total_requests,
+                SUM(response_time_ms) as total_response_time_ms,
+                AVG(response_time_ms)::int as avg_response_time_ms
+            FROM request_metrics 
+            WHERE timestamp > NOW() - INTERVAL '%s hours'
+        """, (hours,))
+        totals = dict(cur.fetchone() or {})
+        
+        # 8. Requisições suspeitas (muitas de um mesmo IP)
+        cur.execute("""
+            SELECT 
+                ip_address,
+                user_agent,
+                COUNT(*) as requests,
+                MIN(timestamp) as first_access,
+                MAX(timestamp) as last_access
+            FROM request_metrics 
+            WHERE timestamp > NOW() - INTERVAL '%s hours'
+            GROUP BY ip_address, user_agent
+            HAVING COUNT(*) > 100
+            ORDER BY requests DESC
+            LIMIT 10
+        """, (hours,))
+        suspicious = [dict(row) for row in cur.fetchall()]
+        
+        cur.close()
+        conn.close()
+        
+        return jsonify({
+            'period_hours': hours,
+            'generated_at': datetime.now().isoformat(),
+            'summary': {
+                'total_requests': totals.get('total_requests', 0),
+                'total_response_time_ms': totals.get('total_response_time_ms', 0),
+                'avg_response_time_ms': totals.get('avg_response_time_ms', 0)
+            },
+            'requests_by_endpoint': requests_by_endpoint,
+            'top_ips': top_ips,
+            'user_agents': user_agents,
+            'requests_by_hour': requests_by_hour,
+            'processing_stats': processing_stats,
+            'polling_stats': polling,
+            'suspicious_activity': suspicious
+        }), 200
+        
+    except Exception as e:
+        import traceback
+        return jsonify({'error': str(e), 'traceback': traceback.format_exc()}), 500
 
 # ============================================================================
 # API EXTERNA V1 - ENDPOINTS PARA TERCEIROS
