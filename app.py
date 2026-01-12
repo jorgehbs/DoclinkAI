@@ -1,5 +1,6 @@
 import os
 import json
+import queue
 from datetime import datetime, date, timedelta
 from flask import Flask, request, jsonify, render_template
 from flask_cors import CORS
@@ -21,6 +22,27 @@ import hashlib
 import secrets
 from functools import wraps
 from collections import defaultdict
+
+# Fila bloqueante para processar requisições - elimina polling contínuo
+request_queue = queue.Queue()
+queued_ids = set()  # Rastreia IDs atualmente na fila para evitar duplicatas
+queued_ids_lock = threading.Lock()  # Lock para acesso thread-safe
+
+def safe_enqueue(request_id):
+    """Adiciona ID à fila de forma thread-safe, evitando duplicatas"""
+    with queued_ids_lock:
+        if request_id not in queued_ids:
+            queued_ids.add(request_id)
+            request_queue.put(request_id)
+            return True
+    return False
+
+def safe_dequeue():
+    """Remove ID da fila de forma thread-safe"""
+    request_id = request_queue.get(block=True)
+    with queued_ids_lock:
+        queued_ids.discard(request_id)
+    return request_id
 
 app = Flask(__name__)
 CORS(app)
@@ -46,13 +68,12 @@ MAX_LOGS = 200
 rate_limit_cache = defaultdict(lambda: {'minute': {'count': 0, 'reset_at': datetime.now()}, 
                                         'day': {'count': 0, 'reset_at': date.today()}})
 
-# Métricas de polling em memória
-polling_stats = {
-    'current_hour': datetime.now().replace(minute=0, second=0, microsecond=0),
-    'cycle_count': 0,
-    'idle_cycles': 0,
-    'processing_cycles': 0,
-    'total_processing_time_ms': 0
+# Estatísticas do worker (substitui polling_stats antigo)
+worker_stats = {
+    'requests_processed': 0,
+    'last_processed_at': None,
+    'worker_started_at': None,
+    'currently_processing': False
 }
 
 def log_request_metric(endpoint, method, ip_address, user_agent, status_code, response_time_ms, request_size=0, metadata=None):
@@ -86,22 +107,131 @@ def log_processing_metric(request_id, stage, duration_ms, details=None):
     except Exception as e:
         print(f"[METRICS] Erro ao salvar métrica de processamento: {e}")
 
-def save_polling_stats():
-    """Salva estatísticas de polling no banco"""
-    global polling_stats
+def hydrate_queue():
+    """Carrega requisições pendentes e travadas em 'processing' no startup (com retry)"""
+    max_retries = 3
+    for attempt in range(max_retries):
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            
+            # No startup, recupera TODAS em 'processing' (assumindo que app reiniciou)
+            # Isso é seguro pois o startup significa que worker anterior morreu
+            cur.execute("""
+                SELECT id, status FROM requests 
+                WHERE status IN ('pending', 'processing')
+                ORDER BY created_at ASC
+            """)
+            rows = cur.fetchall()
+            
+            # Reseta status das que estão em 'processing' antes de enfileirar
+            processing_ids = [r['id'] for r in rows if r['status'] == 'processing']
+            if processing_ids:
+                cur.execute("""
+                    UPDATE requests 
+                    SET status = 'pending', processing_started_at = NULL, updated_at = %s
+                    WHERE id = ANY(%s)
+                """, (datetime.now(), processing_ids))
+                conn.commit()
+                print(f"[WORKER] Recuperadas {len(processing_ids)} requisições que estavam em 'processing' (startup)")
+            
+            cur.close()
+            conn.close()
+            
+            for row in rows:
+                safe_enqueue(row['id'])
+            
+            if rows:
+                print(f"[WORKER] Hidratação: {len(rows)} requisições carregadas na fila")
+            return len(rows)
+        except Exception as e:
+            print(f"[WORKER] Erro ao hidratar fila (tentativa {attempt+1}/{max_retries}): {e}")
+            if attempt < max_retries - 1:
+                time.sleep(2 ** attempt)  # Backoff exponencial: 1s, 2s, 4s
+            else:
+                print("[WORKER] Hidratação falhou após todas tentativas - recovery loop irá recuperar")
+    return 0
+
+def recover_stuck_jobs():
+    """Recupera jobs travados em 'processing' > 10 min"""
     try:
         conn = get_db_connection()
         cur = conn.cursor()
+        
         cur.execute("""
-            INSERT INTO polling_metrics (hour_bucket, cycle_count, idle_cycles, processing_cycles, total_processing_time_ms)
-            VALUES (%s, %s, %s, %s, %s)
-        """, (polling_stats['current_hour'], polling_stats['cycle_count'], polling_stats['idle_cycles'], 
-              polling_stats['processing_cycles'], polling_stats['total_processing_time_ms']))
-        conn.commit()
+            SELECT id FROM requests 
+            WHERE status = 'processing' 
+              AND processing_started_at < NOW() - INTERVAL '10 minutes'
+        """)
+        stuck = cur.fetchall()
+        
+        if stuck:
+            stuck_ids = [r['id'] for r in stuck]
+            cur.execute("""
+                UPDATE requests 
+                SET status = 'pending', processing_started_at = NULL, updated_at = %s
+                WHERE id = ANY(%s) AND status = 'processing'
+            """, (datetime.now(), stuck_ids))
+            conn.commit()
+            
+            for row in stuck:
+                safe_enqueue(row['id'])
+            
+            print(f"[RECOVERY] Recuperadas {len(stuck)} requisições travadas")
+        
         cur.close()
         conn.close()
+        return len(stuck) if stuck else 0
     except Exception as e:
-        print(f"[METRICS] Erro ao salvar estatísticas de polling: {e}")
+        print(f"[RECOVERY] Erro: {e}")
+        return 0
+
+def recover_orphan_pending():
+    """Recupera jobs pending órfãos (não estão na fila em memória)"""
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        
+        cur.execute("""
+            SELECT id FROM requests 
+            WHERE status = 'pending'
+            ORDER BY created_at ASC
+        """)
+        pending = cur.fetchall()
+        
+        cur.close()
+        conn.close()
+        
+        recovered = 0
+        if pending:
+            for row in pending:
+                if safe_enqueue(row['id']):  # Só conta se não estava já na fila
+                    recovered += 1
+            if recovered > 0:
+                print(f"[RECOVERY] Re-enfileiradas {recovered} requisições pending órfãs")
+        
+        return recovered
+    except Exception as e:
+        print(f"[RECOVERY] Erro ao recuperar pending órfãs: {e}")
+        return 0
+
+def recovery_loop():
+    """Loop autônomo de recuperação - roda a cada 5 min para garantir que nenhum job fique travado
+    Impacto no Autoscale: ~288 wakes/dia vs ~43200/dia do polling antigo = 99.3% de redução"""
+    while True:
+        time.sleep(300)  # 5 minutos
+        
+        # Recupera jobs travados em 'processing' > 10 min
+        recovered_stuck = recover_stuck_jobs()
+        if recovered_stuck > 0:
+            print(f"[RECOVERY-LOOP] Recuperadas {recovered_stuck} requisições travadas")
+        
+        # Recupera jobs pending órfãos (falha de hidratação)
+        recovered_orphan = recover_orphan_pending()
+        if recovered_orphan > 0:
+            print(f"[RECOVERY-LOOP] Re-enfileiradas {recovered_orphan} requisições órfãs")
+
+
 
 def add_log(message, level="INFO"):
     """Adiciona log ao sistema de logging em memória"""
@@ -717,53 +847,41 @@ def process_multiple_audios_from_urls(audio_urls):
     return combined_transcriptions.strip()
 
 def process_queue():
-    """Thread que processa a fila de requisições pendentes"""
-    global polling_stats
+    """Worker bloqueante que processa requisições da fila - NÃO faz polling"""
+    global worker_stats
+    
+    worker_stats['worker_started_at'] = datetime.now().isoformat()
+    print("[WORKER] Iniciado - aguardando requisições na fila (bloqueante, sem polling)")
     
     while True:
-        cycle_start = time.time()
-        
-        # Verifica se mudou a hora para salvar estatísticas
-        current_hour = datetime.now().replace(minute=0, second=0, microsecond=0)
-        if current_hour != polling_stats['current_hour']:
-            # Salva estatísticas da hora anterior
-            save_polling_stats()
-            # Reseta para nova hora
-            polling_stats = {
-                'current_hour': current_hour,
-                'cycle_count': 0,
-                'idle_cycles': 0,
-                'processing_cycles': 0,
-                'total_processing_time_ms': 0
-            }
-        
-        polling_stats['cycle_count'] += 1
+        request_id = None
+        got_item = False
         
         try:
+            # BLOQUEIA aqui até receber um item na fila - NÃO consome CPU
+            request_id = safe_dequeue()
+            got_item = True
+            
+            worker_stats['currently_processing'] = True
+            print(f"[WORKER] Requisição {request_id} recebida da fila, iniciando processamento")
+            
             conn = get_db_connection()
             cur = conn.cursor()
             
-            # Busca próxima requisição pendente
+            # Busca e marca como processing
             cur.execute("""
                 UPDATE requests 
                 SET status = 'processing', 
                     processing_started_at = %s,
                     updated_at = %s
-                WHERE id = (
-                    SELECT id FROM requests 
-                    WHERE status = 'pending' 
-                    ORDER BY created_at ASC 
-                    LIMIT 1
-                    FOR UPDATE SKIP LOCKED
-                )
+                WHERE id = %s AND status = 'pending'
                 RETURNING *
-            """, (datetime.now(), datetime.now()))
+            """, (datetime.now(), datetime.now(), request_id))
             
             request_data = cur.fetchone()
             conn.commit()
             
             if request_data:
-                polling_stats['processing_cycles'] += 1
                 # Emite evento WebSocket: requisição iniciando processamento
                 socketio.emit('request_update', {
                     'request_id': request_data['id'],
@@ -903,6 +1021,10 @@ def process_queue():
                     else:
                         add_log(f"[REQ-{req_id}] Nenhum callback_url definido, finalizando", "INFO")
                     
+                    # Atualiza estatísticas apenas em sucesso
+                    worker_stats['requests_processed'] += 1
+                    worker_stats['last_processed_at'] = datetime.now().isoformat()
+                    
                 except Exception as e:
                     import traceback
                     error_traceback = traceback.format_exc()
@@ -936,21 +1058,57 @@ def process_queue():
                         add_log(f"[REQ-{req_id_err}] Falha ao emitir WebSocket de erro: {ws_err}", "ERROR")
             
             else:
-                # Nenhuma requisição pendente - ciclo idle
-                polling_stats['idle_cycles'] += 1
+                # Requisição não encontrada com status='pending'
+                # Pode estar em 'processing' de tentativa anterior - re-enfileira
+                cur.execute("SELECT status FROM requests WHERE id = %s", (request_id,))
+                row = cur.fetchone()
+                if row and row['status'] == 'processing':
+                    # Ainda em processing, reseta e re-enfileira imediatamente
+                    cur.execute("""
+                        UPDATE requests 
+                        SET status = 'pending', processing_started_at = NULL, updated_at = %s
+                        WHERE id = %s
+                    """, (datetime.now(), request_id))
+                    conn.commit()
+                    print(f"[WORKER] Requisição {request_id} resetada de processing, re-enfileirando")
+                    safe_enqueue(request_id)
+                else:
+                    print(f"[WORKER] Requisição {request_id} não encontrada ou já processada (status: {row['status'] if row else 'inexistente'})")
             
             cur.close()
             conn.close()
             
         except Exception as e:
-            print(f"Erro no processamento da fila: {e}")
-        
-        # Registra tempo do ciclo
-        cycle_time_ms = int((time.time() - cycle_start) * 1000)
-        polling_stats['total_processing_time_ms'] += cycle_time_ms
-        
-        # Aguarda 2 segundos antes de verificar novamente
-        time.sleep(2)
+            print(f"[WORKER] Erro no processamento da requisição {request_id}: {e}")
+            # SEMPRE re-enfileira se pegou item da fila (independente de reset de status)
+            if request_id is not None:
+                # Tenta resetar status para pending no banco (best effort)
+                try:
+                    retry_conn = get_db_connection()
+                    retry_cur = retry_conn.cursor()
+                    retry_cur.execute("""
+                        UPDATE requests 
+                        SET status = 'pending',
+                            processing_started_at = NULL,
+                            updated_at = %s
+                        WHERE id = %s AND status = 'processing'
+                    """, (datetime.now(), request_id))
+                    retry_conn.commit()
+                    retry_cur.close()
+                    retry_conn.close()
+                    print(f"[WORKER] Status resetado para pending")
+                except Exception as reset_err:
+                    print(f"[WORKER] Falha ao resetar status (será recuperado na próxima hidratação): {reset_err}")
+                
+                # Re-enfileira SEMPRE após erro (fora do try de reset)
+                print(f"[WORKER] Re-enfileirando {request_id} após erro")
+                time.sleep(2)  # Delay antes de retry
+                safe_enqueue(request_id)
+        finally:
+            worker_stats['currently_processing'] = False
+            # task_done só se realmente pegou item da fila
+            if got_item:
+                request_queue.task_done()
 
 def validate_callback_url(url):
     """Valida URL de callback para prevenir SSRF"""
@@ -1113,9 +1271,19 @@ def send_callback(request_id, callback_url, response_text):
         cur.close()
         conn.close()
 
-# Inicia thread de processamento
+# Hidrata a fila com requisições pendentes do banco (durabilidade no restart)
+hydrate_queue()
+
+# Inicia worker bloqueante (não faz polling, apenas acorda quando há trabalho)
 processing_thread = threading.Thread(target=process_queue, daemon=True)
 processing_thread.start()
+
+# Loop autônomo de recuperação (5 min) garante que nenhum job fique travado
+# Impacto: ~288 wakes/dia vs ~43200/dia do polling antigo = 99.3% de redução
+recovery_thread = threading.Thread(target=recovery_loop, daemon=True)
+recovery_thread.start()
+
+
 
 # Middleware para registrar métricas de todas as requisições
 @app.before_request
@@ -1165,6 +1333,10 @@ def dashboard():
 def receive_request():
     """Endpoint para receber requisições do Docklinkapp"""
     try:
+        # Lazy recovery: recupera jobs travados quando nova requisição chega
+        # Isso evita polling contínuo mas garante recuperação
+        threading.Thread(target=recover_stuck_jobs, daemon=True).start()
+        
         data = request.json
         
         # Validação básica
@@ -1259,6 +1431,10 @@ def receive_request():
         conn.commit()
         cur.close()
         conn.close()
+        
+        # Enfileira para processamento - acorda o worker bloqueante
+        safe_enqueue(request_id)
+        print(f"[API] Requisição {request_id} enfileirada para processamento")
         
         return jsonify({
             'success': True,
@@ -1489,17 +1665,15 @@ def get_metrics():
         """, (hours,))
         processing_stats = [dict(row) for row in cur.fetchall()]
         
-        # 6. Estatísticas de polling
-        cur.execute("""
-            SELECT 
-                SUM(cycle_count) as total_cycles,
-                SUM(idle_cycles) as idle_cycles,
-                SUM(processing_cycles) as processing_cycles,
-                SUM(total_processing_time_ms) as total_processing_time_ms
-            FROM polling_metrics 
-            WHERE timestamp > NOW() - INTERVAL '%s hours'
-        """, (hours,))
-        polling = dict(cur.fetchone() or {})
+        # 6. Estatísticas do worker (fila bloqueante - substituiu polling)
+        worker_info = {
+            'queue_size': request_queue.qsize(),
+            'requests_processed': worker_stats['requests_processed'],
+            'last_processed_at': worker_stats['last_processed_at'],
+            'worker_started_at': worker_stats['worker_started_at'],
+            'currently_processing': worker_stats['currently_processing'],
+            'architecture': 'blocking_queue'  # Indica que NÃO usa polling
+        }
         
         # 7. Totais gerais
         cur.execute("""
@@ -1545,7 +1719,7 @@ def get_metrics():
             'user_agents': user_agents,
             'requests_by_hour': requests_by_hour,
             'processing_stats': processing_stats,
-            'polling_stats': polling,
+            'worker_stats': worker_info,
             'suspicious_activity': suspicious
         }), 200
         
