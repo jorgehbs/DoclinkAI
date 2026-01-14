@@ -46,7 +46,7 @@ def safe_dequeue():
 
 app = Flask(__name__)
 CORS(app)
-socketio = SocketIO(app, cors_allowed_origins="*")
+socketio = SocketIO(app, cors_allowed_origins="*", ping_interval=25, ping_timeout=60)
 
 # Configuração OpenAI
 openai_client = OpenAI(api_key=os.getenv('OPENAI_API_KEY'))
@@ -215,21 +215,6 @@ def recover_orphan_pending():
         print(f"[RECOVERY] Erro ao recuperar pending órfãs: {e}")
         return 0
 
-def recovery_loop():
-    """Loop autônomo de recuperação - roda a cada 5 min para garantir que nenhum job fique travado
-    Impacto no Autoscale: ~288 wakes/dia vs ~43200/dia do polling antigo = 99.3% de redução"""
-    while True:
-        time.sleep(300)  # 5 minutos
-        
-        # Recupera jobs travados em 'processing' > 10 min
-        recovered_stuck = recover_stuck_jobs()
-        if recovered_stuck > 0:
-            print(f"[RECOVERY-LOOP] Recuperadas {recovered_stuck} requisições travadas")
-        
-        # Recupera jobs pending órfãos (falha de hidratação)
-        recovered_orphan = recover_orphan_pending()
-        if recovered_orphan > 0:
-            print(f"[RECOVERY-LOOP] Re-enfileiradas {recovered_orphan} requisições órfãs")
 
 
 
@@ -1278,10 +1263,6 @@ hydrate_queue()
 processing_thread = threading.Thread(target=process_queue, daemon=True)
 processing_thread.start()
 
-# Loop autônomo de recuperação (5 min) garante que nenhum job fique travado
-# Impacto: ~288 wakes/dia vs ~43200/dia do polling antigo = 99.3% de redução
-recovery_thread = threading.Thread(target=recovery_loop, daemon=True)
-recovery_thread.start()
 
 
 
