@@ -11,17 +11,16 @@ Do not make changes to the folder `Z`.
 Do not make changes to the file `Y`.
 
 ## System Architecture
-The system is built with Flask on Python 3.11, utilizing a PostgreSQL database. It employs a **blocking queue architecture** with a dedicated worker thread, optimized for Autoscale deployment. For UI/UX, a simple web dashboard provides monitoring capabilities using HTML/CSS/JavaScript.
+The system is built with Flask on Python 3.11, utilizing a PostgreSQL database. It employs a **blocking queue architecture** with a dedicated worker thread, optimized for VM deployment. For UI/UX, a simple web dashboard provides monitoring capabilities using HTML/CSS/JavaScript.
 
-### Queue Architecture (Autoscale-Optimized)
-- **Blocking Worker**: Uses `queue.Queue()` with blocking `get()` - zero CPU consumption when idle
+### Queue Architecture (VM-Optimized)
+- **Blocking Worker**: Uses `queue.Queue()` with blocking `get()` - always ready for instant response
 - **Thread-Safe Tracking**: `queued_ids` Set with Lock prevents duplicates across all enqueue paths
-- **Triple-Layer Recovery**:
+- **Dual-Layer Recovery**:
   1. **Startup Hydration**: Recovers ALL pending/processing jobs with 3x exponential backoff retry
   2. **Lazy Recovery**: Each request triggers background check for stuck jobs (>10 min)
-  3. **Autonomous Recovery Loop**: Every 5 min, recovers stuck jobs AND orphaned pending rows
-- **Impact**: Reduced from ~43,200 wakes/day (2s polling) to ~288 wakes/day (99.3% reduction)
-- **Guarantee**: No jobs lost, maximum 15 min recovery latency
+- **Deployment**: VM deployment for always-on operation, instant responses, and stable WebSocket connections
+- **SocketIO**: Configured with ping_interval=25s, ping_timeout=60s for stable connections
 
 Key features include:
 - **Content Reception:** A `/api/receive` endpoint handles incoming requests containing prompts, text, file URLs (single or multiple PDFs, Word documents, images), or audio URLs (single or multiple).
