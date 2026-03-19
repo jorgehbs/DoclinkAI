@@ -868,12 +868,15 @@ def process_queue():
             
             if request_data:
                 # Emite evento WebSocket: requisição iniciando processamento
-                socketio.emit('request_update', {
-                    'request_id': request_data['id'],
-                    'status': 'processing',
-                    'timestamp': datetime.now().isoformat(),
-                    'metadata': request_data.get('metadata')
-                })
+                try:
+                    socketio.emit('request_update', {
+                        'request_id': request_data['id'],
+                        'status': 'processing',
+                        'timestamp': datetime.now().isoformat(),
+                        'metadata': request_data.get('metadata')
+                    })
+                except Exception as e:
+                    print(f"⚠️ Erro ao emitir status processing: {e}")
                 
                 try:
                     # Processa com OpenAI
