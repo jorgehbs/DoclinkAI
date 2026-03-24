@@ -47,42 +47,7 @@
             </div>
         </div>
 
-        <div class="filters">
-            <button class="filter-btn active" data-status="">Todas</button>
-            <button class="filter-btn" data-status="pending">Fila</button>
-            <button class="filter-btn" data-status="processing">Processando</button>
-            <button class="filter-btn" data-status="completed">Concluídas</button>
-            <button class="filter-btn" data-status="error">Erros</button>
-        </div>
-
-        <div class="requests-section">
-            <h2>Requisições Recentes</h2>
-            <div id="requests-list" class="requests-list">
-                <div class="loading">Carregando...</div>
-            </div>
-        </div>
-
-        <div class="api-docs">
-            <h2>📝 Documentação da API</h2>
-            <div class="endpoint">
-                <h3>POST /api/receive</h3>
-                <p>Enviar nova requisição para análise</p>
-                <pre><code>{
-  "prompt": "Analise este texto",
-  "text_content": "Texto opcional para análise",
-  "file_content": "Conteúdo de arquivo opcional",
-  "callback_url": "https://seu-app.com/callback"
-}</code></pre>
-            </div>
-            <div class="endpoint">
-                <h3>GET /api/status/{request_id}</h3>
-                <p>Consultar status de uma requisição específica</p>
-            </div>
-            <div class="endpoint">
-                <h3>GET /api/requests</h3>
-                <p>Listar todas as requisições (suporta paginação e filtros)</p>
-            </div>
-        </div>
+        <!-- Requisições e documentação removidos por privacidade -->
     </div>
 
     <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
